@@ -34,3 +34,8 @@ export const getMonthWiseAttendance = async (params) => {
   const response = await API.get('/attendance/monthly', { params });
   return response.data;
 };
+
+export const getClassMonthlyRegister = async (params) => {
+  const response = await API.get('/attendance/student/class/monthly', { params });
+  return response.data;
+};

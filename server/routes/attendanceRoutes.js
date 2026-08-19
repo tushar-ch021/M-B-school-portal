@@ -8,7 +8,8 @@ const {
   markStaffAttendanceBulk,
   getStaffAttendanceByDate,
   addStaffMember,
-  getMonthWiseAttendance
+  getMonthWiseAttendance,
+  getClassMonthlyRegister
 } = require('../controllers/attendanceController');
 const { protect } = require('../middleware/authMiddleware');
 const { validateFields } = require('../middleware/validationMiddleware');
@@ -16,8 +17,19 @@ const { validateFields } = require('../middleware/validationMiddleware');
 // All attendance routes require admin authentication
 router.use(protect);
 
-// Month-wise Attendance Route (Student or Staff)
+// Month-wise Attendance Route (Single Student or Staff)
 router.get('/monthly', getMonthWiseAttendance);
+
+// Class Month-wise Attendance Matrix Register
+router.get(
+  '/student/class/monthly',
+  [
+    query('class').notEmpty().withMessage('Class parameter is required').trim(),
+    query('section').notEmpty().withMessage('Section parameter is required').trim(),
+    validateFields
+  ],
+  getClassMonthlyRegister
+);
 
 // Student Attendance Routes
 router.post(

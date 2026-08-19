@@ -54,8 +54,20 @@ const Login = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-md space-y-6">
+    <div className="relative flex min-h-screen items-center justify-center bg-gray-50 px-4 py-12 sm:px-6 lg:px-8 overflow-hidden">
+      {/* Background School Logo Watermark
+      <div className="pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden z-0 select-none">
+        <img
+          src="/logo.png"
+          alt="School Logo Background"
+          className="w-[520px] max-w-[85vw] max-h-[85vh] object-contain opacity-20 scale-105 transform"
+        />
+      </div> */}
+
+      {/* Ambient Radial Lighting */}
+      <div className="pointer-events-none fixed inset-0 bg-radial from-transparent via-gray-50/50 to-gray-100/80 z-0" />
+
+      <div className="relative z-10 w-full max-w-md space-y-6">
         
         {/* Header Branding section */}
         <div className="flex flex-col items-center text-center">

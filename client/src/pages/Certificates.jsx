@@ -30,8 +30,8 @@ const Certificates = () => {
   useEffect(() => {
     setLoadingStudents(true);
     studentService.getStudents({
-      className: selectedClass,
-      section: selectedSection,
+      className: searchQuery.trim() ? '' : selectedClass,
+      section: searchQuery.trim() ? '' : selectedSection,
       search: searchQuery,
       limit: 100
     })
@@ -39,6 +39,15 @@ const Certificates = () => {
         const stList = res?.students || res?.data?.students || [];
         setStudents(stList);
         if (stList.length > 0) {
+          // Auto-sync Class & Section filter to match top search result if searching
+          if (searchQuery.trim()) {
+            if (stList[0].class && stList[0].class !== selectedClass) {
+              setSelectedClass(stList[0].class);
+            }
+            if (stList[0].section !== undefined && stList[0].section !== selectedSection) {
+              setSelectedSection(stList[0].section || '');
+            }
+          }
           const exists = stList.find((s) => s._id === selectedStudent?._id);
           setSelectedStudent(exists || stList[0]);
         } else {
@@ -154,7 +163,7 @@ const Certificates = () => {
                 <SearchBar
                   value={searchQuery}
                   onChange={setSearchQuery}
-                  placeholder="Search student name..."
+                  placeholder="Search student name or SR no..."
                 />
               </div>
             </div>
@@ -171,14 +180,18 @@ const Certificates = () => {
                   {students.map((st) => (
                     <button
                       key={st._id}
-                      onClick={() => setSelectedStudent(st)}
+                      onClick={() => {
+                        setSelectedStudent(st);
+                        if (st.class) setSelectedClass(st.class);
+                        if (st.section !== undefined) setSelectedSection(st.section || '');
+                      }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
                         selectedStudent?._id === st._id
                           ? 'bg-navy-900 text-white border-navy-900 shadow-xs'
                           : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
                       }`}
                     >
-                      {st.firstName} {st.lastName} (Class {st.class}-{st.section})
+                      {st.firstName} {st.lastName} (Class {st.class}-{st.section} | SR: {st.serialNo})
                     </button>
                   ))}
                 </div>

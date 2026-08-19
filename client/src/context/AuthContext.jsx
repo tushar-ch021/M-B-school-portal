@@ -4,21 +4,36 @@ import authService from '../services/authService';
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [admin, setAdmin] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [admin, setAdmin] = useState(() => {
+    try {
+      const stored = localStorage.getItem('bris_admin_user');
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => {
+    return authService.isAuthenticated() && !localStorage.getItem('bris_admin_user');
+  });
 
-  // Check if token exists on application mount
+  // Silently verify token in background on application mount
   useEffect(() => {
     const initAuth = async () => {
       if (authService.isAuthenticated()) {
         try {
           const profile = await authService.getProfile();
           setAdmin(profile);
+          try {
+            localStorage.setItem('bris_admin_user', JSON.stringify(profile));
+          } catch {
+            // Ignore storage errors
+          }
         } catch (error) {
           console.error('Session initialization failed:', error);
           // Only clear session if server explicitly returns a 401 Unauthorized
           if (error.response && error.response.status === 401) {
             authService.logout();
+            localStorage.removeItem('bris_admin_user');
             setAdmin(null);
           }
         }
@@ -33,7 +48,13 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     try {
       const data = await authService.login(email, password);
-      setAdmin({ _id: data._id, name: data.name, email: data.email, signatureUrl: data.signatureUrl });
+      const user = { _id: data._id, name: data.name, email: data.email, signatureUrl: data.signatureUrl };
+      setAdmin(user);
+      try {
+        localStorage.setItem('bris_admin_user', JSON.stringify(user));
+      } catch {
+        // Ignore storage errors
+      }
       return data;
     } finally {
       setLoading(false);
@@ -42,11 +63,22 @@ export const AuthProvider = ({ children }) => {
 
   const logout = () => {
     authService.logout();
+    localStorage.removeItem('bris_admin_user');
     setAdmin(null);
   };
 
   const updateSignature = (signatureUrl) => {
-    setAdmin((prev) => prev ? { ...prev, signatureUrl } : null);
+    setAdmin((prev) => {
+      const updated = prev ? { ...prev, signatureUrl } : null;
+      if (updated) {
+        try {
+          localStorage.setItem('bris_admin_user', JSON.stringify(updated));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      return updated;
+    });
   };
 
   return (

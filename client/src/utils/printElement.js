@@ -5,11 +5,14 @@
  * Fixes: First-time print showing blank/unstyled content by waiting for all
  * stylesheets and fonts to fully load before invoking the browser print dialog.
  */
-export const printElement = (element, title = 'Print Document') => {
+export const printElement = (element, title = 'Print Document', options = {}) => {
   if (!element) {
     console.warn('printElement: Target element is null or unmounted');
     return;
   }
+
+  const isLandscape = !!options.landscape;
+  const pageMargin = options.margin || (isLandscape ? '3mm' : '5mm');
 
   // Create temporary hidden printing iframe
   const iframe = document.createElement('iframe');
@@ -42,8 +45,8 @@ export const printElement = (element, title = 'Print Document') => {
         <style>
           @media print {
             @page {
-              size: auto;
-              margin: 5mm;
+              size: ${isLandscape ? 'landscape' : 'auto'};
+              margin: ${pageMargin};
             }
             html, body { 
               background: #ffffff !important; 

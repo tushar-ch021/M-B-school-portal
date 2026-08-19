@@ -20,14 +20,29 @@ const getNextSequence = async (counterId) => {
  * @param {string} academicYear The academic year string, e.g., "2026-2027" or "2026"
  */
 const generateStudentSerial = async (academicYear) => {
-  const schoolCode = process.env.SCHOOL_CODE || 'BRIS';
+  const schoolCode = process.env.SCHOOL_CODE || 'MBPS';
   // Standardize the year portion (e.g., "2026-2027" -> "2026")
   const yearPart = academicYear ? academicYear.split('-')[0] : new Date().getFullYear().toString();
   const counterId = `student_serial_${academicYear || yearPart}`;
   
-  const seq = await getNextSequence(counterId);
-  const paddedSeq = String(seq).padStart(4, '0');
-  return `${schoolCode}-${yearPart}-${paddedSeq}`;
+  const Student = require('../models/Student');
+  let candidate = '';
+  let attempts = 0;
+
+  while (attempts < 100) {
+    const seq = await getNextSequence(counterId);
+    const paddedSeq = String(seq).padStart(4, '0');
+    candidate = `${schoolCode}-${yearPart}-${paddedSeq}`;
+
+    const exists = await Student.findOne({ serialNo: candidate });
+    if (!exists) {
+      return candidate;
+    }
+    attempts++;
+  }
+
+  // Defensive fallback if many manual collisions
+  return `${schoolCode}-${yearPart}-${Date.now().toString().slice(-4)}`;
 };
 
 /**

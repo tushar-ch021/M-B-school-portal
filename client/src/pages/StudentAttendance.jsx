@@ -5,6 +5,7 @@ import {
   getStudentAttendanceHistory 
 } from '../services/attendanceService';
 import studentService from '../services/studentService';
+import ClassAttendanceRegister from '../components/attendance/ClassAttendanceRegister';
 import MonthWiseAttendance from '../components/attendance/MonthWiseAttendance';
 import ClassSectionFilter from '../components/common/ClassSectionFilter';
 import LoadingSpinner from '../components/common/LoadingSpinner';
@@ -19,12 +20,13 @@ import {
   FileText, 
   Filter,
   BarChart3,
-  Calendar
+  Calendar,
+  FileSpreadsheet
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const StudentAttendance = () => {
-  const [activeTab, setActiveTab] = useState('mark'); // 'mark' | 'report' | 'monthly'
+  const [activeTab, setActiveTab] = useState('monthly'); // 'monthly' (Register) | 'mark' (Daily Roster) | 'report' (Single Student)
 
   // Mark Attendance State
   const [selectedClass, setSelectedClass] = useState('10th');
@@ -196,37 +198,37 @@ const StudentAttendance = () => {
             Student Attendance Management
           </h1>
           <p className="text-xs text-gray-500 mt-1">
-            Mark daily class-wise attendance, view month-wise registers, and generate reports.
+            Complete class day-wise monthly registers, daily attendance marking, and individual student reports.
           </p>
         </div>
 
         {/* View Switcher Tabs */}
         <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 shrink-0">
           <button
+            onClick={() => setActiveTab('monthly')}
+            className={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-md transition-all ${
+              activeTab === 'monthly'
+                ? 'bg-navy-900 text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            Class Monthly Register
+          </button>
+          <button
             onClick={() => setActiveTab('mark')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-md transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-md transition-all ${
               activeTab === 'mark'
                 ? 'bg-navy-900 text-white shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
             }`}
           >
             <UserCheck className="h-4 w-4" />
-            Mark Class Attendance
-          </button>
-          <button
-            onClick={() => setActiveTab('monthly')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-md transition-all ${
-              activeTab === 'monthly'
-                ? 'bg-navy-900 text-white shadow-xs'
-                : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            <Calendar className="h-4 w-4" />
-            Month-Wise Register
+            Mark Daily Attendance
           </button>
           <button
             onClick={() => setActiveTab('report')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-md transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-md transition-all ${
               activeTab === 'report'
                 ? 'bg-navy-900 text-white shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
@@ -238,9 +240,13 @@ const StudentAttendance = () => {
         </div>
       </div>
 
-      {/* TAB 3: MONTH-WISE REGISTER */}
+      {/* TAB 1: CLASS MONTH-WISE ATTENDANCE REGISTER */}
       {activeTab === 'monthly' && (
-        <MonthWiseAttendance initialType="student" fixedType="student" />
+        <ClassAttendanceRegister 
+          initialClass={selectedClass} 
+          initialSection={selectedSection}
+          onSwitchToDailyMark={() => setActiveTab('mark')}
+        />
       )}
 
       {/* TAB 1: MARK CLASS ATTENDANCE */}
@@ -459,8 +465,16 @@ const StudentAttendance = () => {
                 </label>
                 <select
                   value={selectedStudentId}
-                  onChange={(e) => setSelectedStudentId(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-xs focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedStudentId(id);
+                    const found = studentsList.find(s => s._id === id);
+                    if (found) {
+                      if (found.class) setReportClass(found.class);
+                      if (found.section) setReportSection(found.section);
+                    }
+                  }}
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-xs focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
                 >
                   {studentsList.map((st) => (
                     <option key={st._id} value={st._id}>

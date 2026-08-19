@@ -483,6 +483,221 @@ const getMonthWiseAttendance = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Get complete class month-wise attendance register (all students x days 1..31)
+// @route   GET /api/attendance/student/class/monthly
+// @access  Private (Admin)
+const getClassMonthlyRegister = asyncHandler(async (req, res) => {
+  const { class: className, section, month = new Date().getMonth() + 1, year = new Date().getFullYear() } = req.query;
+
+  if (!className || !section) {
+    res.status(400);
+    throw new Error('Please specify class and section');
+  }
+
+  const numMonth = Number(month);
+  const numYear = Number(year);
+
+  if (numMonth < 1 || numMonth > 12 || isNaN(numYear)) {
+    res.status(400);
+    throw new Error('Invalid month or year parameters');
+  }
+
+  // 1. Fetch active students in class and section
+  const students = await Student.find({
+    class: className,
+    section: section,
+    isActive: true,
+    isRemoved: false
+  })
+    .select('firstName lastName serialNo rollNo fatherName photo gender')
+    .sort({ rollNo: 1, firstName: 1 })
+    .lean();
+
+  // 2. Compute date range for target month
+  const startDate = new Date(Date.UTC(numYear, numMonth - 1, 1, 0, 0, 0, 0));
+  const daysInMonth = new Date(numYear, numMonth, 0).getDate();
+  const endDate = new Date(Date.UTC(numYear, numMonth - 1, daysInMonth, 23, 59, 59, 999));
+
+  // 3. Fetch all attendance records for this class & section in this month
+  const attendanceRecords = await Attendance.find({
+    type: 'student',
+    class: className,
+    section: section,
+    date: { $gte: startDate, $lte: endDate }
+  }).lean();
+
+  // Create lookup map: studentId -> dateKey (YYYY-MM-DD) -> record
+  const recordMap = new Map();
+  attendanceRecords.forEach((rec) => {
+    const studentId = rec.student.toString();
+    const dateStr = new Date(rec.date).toISOString().split('T')[0];
+    if (!recordMap.has(studentId)) {
+      recordMap.set(studentId, new Map());
+    }
+    recordMap.get(studentId).set(dateStr, rec);
+  });
+
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dayShorts = ['Su', 'M', 'Tu', 'W', 'Th', 'F', 'Sa'];
+
+  // Days list for header (always 31 days for standard register matrix)
+  const days = [];
+  for (let day = 1; day <= 31; day++) {
+    if (day <= daysInMonth) {
+      const d = new Date(numYear, numMonth - 1, day);
+      const dateKey = `${numYear}-${String(numMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const dayOfWeek = dayNames[d.getDay()];
+      const dayShort = dayShorts[d.getDay()];
+      const isSunday = d.getDay() === 0;
+
+      days.push({
+        day,
+        date: dateKey,
+        dayOfWeek,
+        dayShort,
+        isSunday,
+        isValidDay: true
+      });
+    } else {
+      days.push({
+        day,
+        date: null,
+        dayOfWeek: 'N/A',
+        dayShort: '-',
+        isSunday: false,
+        isValidDay: false
+      });
+    }
+  }
+
+  // Track daily class statistics
+  const dailyStats = {};
+  days.forEach((d) => {
+    dailyStats[d.day] = {
+      day: d.day,
+      date: d.date,
+      isSunday: d.isSunday,
+      isValidDay: d.isValidDay,
+      present: 0,
+      absent: 0,
+      leave: 0,
+      totalMarked: 0
+    };
+  });
+
+  // 4. Build per-student attendance matrix
+  const studentRows = students.map((st) => {
+    const studentId = st._id.toString();
+    const stMap = recordMap.get(studentId) || new Map();
+
+    const attendanceByDay = {};
+    let presentCount = 0;
+    let absentCount = 0;
+    let leaveCount = 0;
+    let notMarkedCount = 0;
+
+    days.forEach((d) => {
+      if (!d.isValidDay) {
+        attendanceByDay[d.day] = {
+          day: d.day,
+          date: null,
+          status: 'N/A',
+          remark: '',
+          isSunday: false,
+          isValidDay: false
+        };
+        return;
+      }
+
+      const rec = stMap.get(d.date);
+      let status = 'Not Marked';
+      let remark = '';
+
+      if (rec) {
+        status = rec.status;
+        remark = rec.remark || '';
+      } else if (d.isSunday) {
+        status = 'Sunday';
+      }
+
+      attendanceByDay[d.day] = {
+        day: d.day,
+        date: d.date,
+        status,
+        remark,
+        isSunday: d.isSunday,
+        isValidDay: true
+      };
+
+      if (status === 'Present') {
+        presentCount++;
+        dailyStats[d.day].present++;
+        dailyStats[d.day].totalMarked++;
+      } else if (status === 'Absent') {
+        absentCount++;
+        dailyStats[d.day].absent++;
+        dailyStats[d.day].totalMarked++;
+      } else if (status === 'Leave') {
+        leaveCount++;
+        dailyStats[d.day].leave++;
+        dailyStats[d.day].totalMarked++;
+      } else if (status === 'Not Marked') {
+        notMarkedCount++;
+      }
+    });
+
+    const totalMarked = presentCount + absentCount + leaveCount;
+    const percentage = totalMarked > 0 ? Math.round((presentCount / totalMarked) * 100) : 0;
+
+    return {
+      student: {
+        _id: st._id,
+        firstName: st.firstName,
+        lastName: st.lastName,
+        fullName: `${st.firstName} ${st.lastName}`,
+        serialNo: st.serialNo,
+        rollNo: st.rollNo || '-',
+        fatherName: st.fatherName || '',
+        photo: st.photo?.url || st.photo?.thumbnailUrl || '',
+        gender: st.gender
+      },
+      attendance: attendanceByDay,
+      stats: {
+        present: presentCount,
+        absent: absentCount,
+        leave: leaveCount,
+        notMarked: notMarkedCount,
+        totalMarked,
+        percentage
+      }
+    };
+  });
+
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  res.status(200).json({
+    success: true,
+    data: {
+      class: className,
+      section,
+      month: numMonth,
+      monthName: monthNames[numMonth - 1],
+      year: numYear,
+      daysInMonth,
+      days,
+      students: studentRows,
+      dailyStats,
+      summary: {
+        totalStudents: students.length,
+        daysInMonth
+      }
+    }
+  });
+});
+
 module.exports = {
   markStudentAttendanceBulk,
   getClassAttendanceByDate,
@@ -490,5 +705,6 @@ module.exports = {
   markStaffAttendanceBulk,
   getStaffAttendanceByDate,
   addStaffMember,
-  getMonthWiseAttendance
+  getMonthWiseAttendance,
+  getClassMonthlyRegister
 };

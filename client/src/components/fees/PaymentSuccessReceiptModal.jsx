@@ -26,6 +26,8 @@ const PaymentSuccessReceiptModal = ({ isOpen, onClose, receiptData }) => {
     totalDues,
     remainingBalance,
     totalBalance,
+    compensationAmount = 0,
+    compensationRemark = '',
     remark = '',
     feeItems = []
   } = receiptData;
@@ -53,6 +55,8 @@ const PaymentSuccessReceiptModal = ({ isOpen, onClose, receiptData }) => {
     totalDues: actualAmountDue,
     totalReceived: actualAmountPaid,
     totalBalance: actualRemainingBalance,
+    compensationAmount,
+    compensationRemark,
     remark: remark || `Monthly Fee Payment for ${month} ${year}`,
     feeItems: (feeItems && feeItems.length > 0) ? feeItems : [
       {
@@ -127,6 +131,21 @@ const PaymentSuccessReceiptModal = ({ isOpen, onClose, receiptData }) => {
             <span className="text-[10px] font-bold uppercase text-gray-400">Amount Paid</span>
             <p className="font-extrabold text-schoolGreen-900 text-sm">₹{Number(actualAmountPaid).toFixed(2)}</p>
           </div>
+
+          {compensationAmount > 0 && (
+            <div className="col-span-2 sm:col-span-3 bg-amber-50 border border-amber-200 p-2.5 rounded-lg text-xs font-semibold text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-bold">🏷️ March Fee Compensation Applied:</span>
+                <span className="ml-1 text-amber-900 font-extrabold">₹{Number(compensationAmount).toFixed(2)}</span>
+                {compensationRemark && (
+                  <span className="ml-1 text-[11px] text-amber-700">({compensationRemark})</span>
+                )}
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-200/60 px-2 py-0.5 rounded text-amber-900">
+                Authorized Concession
+              </span>
+            </div>
+          )}
 
           <div className="col-span-2 sm:col-span-3 pt-2 border-t border-gray-200 flex items-center justify-between">
             <span className="text-xs font-bold uppercase text-gray-500">Remaining Balance:</span>

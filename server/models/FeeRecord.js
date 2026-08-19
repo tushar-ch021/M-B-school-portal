@@ -44,11 +44,12 @@ const feePaymentSubSchema = new mongoose.Schema({
     year: { type: Number },
     amount: { type: Number, default: 0 }
   },
-  carriedNote: { type: String, default: '' },
   tuitionPaid: { type: Number, default: 0 },
   transportPaid: { type: Number, default: 0 },
   otherPaid: { type: Number, default: 0 },
-  carriedPaid: { type: Number, default: 0 }
+  carriedPaid: { type: Number, default: 0 },
+  compensationAmount: { type: Number, default: 0 },
+  compensationRemark: { type: String, default: '' }
 });
 
 const feeRecordSchema = new mongoose.Schema(
@@ -135,7 +136,14 @@ const feeRecordSchema = new mongoose.Schema(
       month: { type: String, default: '' },
       year: { type: Number },
       amount: { type: Number, default: 0 }
-    }
+    },
+    carriedNote: { type: String, default: '' },
+    tuitionPaid: { type: Number, default: 0 },
+    transportPaid: { type: Number, default: 0 },
+    otherPaid: { type: Number, default: 0 },
+    carriedPaid: { type: Number, default: 0 },
+    compensationAmount: { type: Number, default: 0 },
+    compensationRemark: { type: String, default: '' }
   },
   {
     timestamps: true,
@@ -150,11 +158,13 @@ feeRecordSchema.virtual('status').get(function () {
     return 'Not Set';
   }
   const paid = Number(this.amountPaid) || 0;
+  const compensation = Number(this.compensationAmount) || 0;
+  const effectivePaid = paid + compensation;
   const due = Number(this.amountDue) || 0;
 
   if (due === 0) return 'Paid';
-  if (paid === 0) return 'Due';
-  if (paid >= due) return 'Paid';
+  if (effectivePaid === 0) return 'Due';
+  if (effectivePaid >= due) return 'Paid';
   return 'Partial';
 });
 

@@ -50,7 +50,20 @@ const TransferCertificates = () => {
     setLoading(true);
     try {
       const data = await studentService.getTCRecords(search);
-      setRecords(data);
+      const recordList = Array.isArray(data) ? data : [];
+      setRecords(recordList);
+
+      // Auto-sync Class & Section filter if searching
+      if (search.trim() && recordList.length > 0) {
+        const topClass = recordList[0].lastClassAttended || recordList[0].class || '';
+        const topSec = recordList[0].section || '';
+        if (topClass && topClass !== selectedClass) {
+          setSelectedClass(topClass);
+        }
+        if (topSec !== undefined && topSec !== selectedSection) {
+          setSelectedSection(topSec);
+        }
+      }
     } catch (err) {
       toast.error('Failed to load Transfer Certificate log records');
     } finally {
@@ -157,11 +170,11 @@ const TransferCertificates = () => {
           showAllOption={true}
         />
         <div className="w-full sm:w-64">
-          <SearchBar 
-            value={search} 
-            onChange={setSearch} 
-            placeholder="Search student name or TC no..." 
-          />
+            <SearchBar 
+              value={search} 
+              onChange={setSearch} 
+              placeholder="Search student name, SR no, or TC no..." 
+            />
         </div>
       </div>
 

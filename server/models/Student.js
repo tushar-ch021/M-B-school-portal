@@ -297,6 +297,10 @@ studentSchema.pre('save', function (next) {
 
 // Compound index to optimize queries that filter by status, class, and section
 studentSchema.index({ isActive: 1, isRemoved: 1, class: 1, section: 1 });
+studentSchema.index({ isActive: 1, isRemoved: 1, createdAt: -1 });
+studentSchema.index({ isActive: 1, isRemoved: 1, usesTransport: 1 });
+studentSchema.index({ tcIssued: 1, tcIssueDate: -1 });
+studentSchema.index({ isRemoved: 1, removedAt: -1 });
 
 // Query helpers/Virtuals if needed
 studentSchema.virtual('fullName').get(function () {

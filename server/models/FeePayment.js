@@ -99,6 +99,15 @@ const feePaymentSchema = new mongoose.Schema(
       type: Number,
       required: true
     },
+    compensationAmount: {
+      type: Number,
+      default: 0
+    },
+    compensationRemark: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     paymentMode: {
       type: String,
       required: [true, 'Please select payment mode'],
@@ -133,7 +142,8 @@ const feePaymentSchema = new mongoose.Schema(
 // Compound index to optimize single-student ledger lookups with receipt date sorting
 feePaymentSchema.index({ student: 1, receiptDate: -1 });
 
-// Single index to optimize dashboard monthly stats aggregations filtering by date
-feePaymentSchema.index({ receiptDate: 1 });
+// Single and compound indexes to optimize dashboard monthly stats aggregations filtering by date and year
+feePaymentSchema.index({ receiptDate: 1, totalReceived: 1 });
+feePaymentSchema.index({ academicYear: 1, month: 1 });
 
 module.exports = mongoose.model('FeePayment', feePaymentSchema);

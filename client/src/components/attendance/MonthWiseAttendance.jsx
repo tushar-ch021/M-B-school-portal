@@ -3,6 +3,7 @@ import { getMonthWiseAttendance } from '../../services/attendanceService';
 import studentService from '../../services/studentService';
 import API from '../../services/api';
 import ClassSectionFilter from '../common/ClassSectionFilter';
+import ClassAttendanceRegister from './ClassAttendanceRegister';
 import LoadingSpinner from '../common/LoadingSpinner';
 import StatCard from '../common/StatCard';
 import { 
@@ -14,7 +15,9 @@ import {
   Printer, 
   Search,
   CalendarDays,
-  User
+  User,
+  Users,
+  FileSpreadsheet
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -35,6 +38,7 @@ const MONTH_OPTIONS = [
 
 const MonthWiseAttendance = ({ initialType = 'student', initialId = '', fixedType = null }) => {
   const [type, setType] = useState(fixedType || initialType); // 'student' | 'staff'
+  const [studentViewMode, setStudentViewMode] = useState('classRegister'); // 'classRegister' | 'singleStudent'
   const [selectedClass, setSelectedClass] = useState('10th');
   const [selectedSection, setSelectedSection] = useState('A');
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -184,32 +188,105 @@ const MonthWiseAttendance = ({ initialType = 'student', initialId = '', fixedTyp
 
   const subject = attendanceData?.subject;
 
+  // When type is student and user is on classRegister mode, render the full Class Register
+  if (type === 'student' && studentViewMode === 'classRegister') {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-lg border border-gray-200 no-print">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-gray-500 uppercase">View Format:</span>
+            <div className="flex items-center bg-gray-100 p-1 rounded-md border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setStudentViewMode('classRegister')}
+                className="flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded bg-navy-900 text-white shadow-xs"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Class Register (All Students)
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudentViewMode('singleStudent')}
+                className="flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded text-gray-600 hover:text-gray-900"
+              >
+                <User className="h-3.5 w-3.5" />
+                Single Student Sheet
+              </button>
+            </div>
+          </div>
+
+          {!fixedType && (
+            <button
+              onClick={() => setType('staff')}
+              className="px-3 py-1.5 text-xs font-bold rounded-lg border border-navy-900 text-navy-900 hover:bg-navy-50"
+            >
+              Switch to Staff Attendance
+            </button>
+          )}
+        </div>
+
+        <ClassAttendanceRegister
+          initialClass={selectedClass}
+          initialSection={selectedSection}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* 1. Filter Header */}
       <div className="rounded-card border border-gray-200 bg-white p-5 shadow-flat space-y-4 no-print">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          {/* Type Toggle: Student vs Staff (Only shown if not fixed by parent) */}
-          {!fixedType && (
-            <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 shrink-0">
-              <button
-                onClick={() => setType('student')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all ${
-                  type === 'student' ? 'bg-navy-900 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                Student Attendance
-              </button>
-              <button
-                onClick={() => setType('staff')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all ${
-                  type === 'staff' ? 'bg-navy-900 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                Staff Attendance
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-3">
+            {/* Type Toggle: Student vs Staff (Only shown if not fixed by parent) */}
+            {!fixedType && (
+              <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 shrink-0">
+                <button
+                  onClick={() => setType('student')}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all ${
+                    type === 'student' ? 'bg-navy-900 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  Student Attendance
+                </button>
+                <button
+                  onClick={() => setType('staff')}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all ${
+                    type === 'staff' ? 'bg-navy-900 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  Staff Attendance
+                </button>
+              </div>
+            )}
+
+            {/* View Mode Toggle for Student */}
+            {type === 'student' && (
+              <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setStudentViewMode('classRegister')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md transition-all ${
+                    studentViewMode === 'classRegister' ? 'bg-navy-900 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  Class Register
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudentViewMode('singleStudent')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md transition-all ${
+                    studentViewMode === 'singleStudent' ? 'bg-navy-900 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <User className="h-3.5 w-3.5" />
+                  Single Student
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Month & Year Selectors */}
           <div className="flex items-center gap-3 shrink-0">

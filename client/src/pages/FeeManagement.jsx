@@ -80,8 +80,8 @@ const FeeManagement = () => {
 
     setLoadingStudents(true);
     studentService.getStudents({
-      className: selectedClass,
-      section: selectedSection,
+      className: search.trim() ? '' : selectedClass,
+      section: search.trim() ? '' : selectedSection,
       search,
       limit: 200
     })
@@ -89,6 +89,15 @@ const FeeManagement = () => {
         const stList = res?.students || res?.data?.students || [];
         setStudents(stList);
         if (stList.length > 0) {
+          // When searching by name or SR no, auto-sync the Class & Section filter to match the top result
+          if (search.trim()) {
+            if (stList[0].class && stList[0].class !== selectedClass) {
+              setSelectedClass(stList[0].class);
+            }
+            if (stList[0].section !== undefined && stList[0].section !== selectedSection) {
+              setSelectedSection(stList[0].section || '');
+            }
+          }
           const exists = stList.some(st => st._id === monthlyStudentId);
           if (!exists) {
             setMonthlyStudentId(stList[0]._id);
@@ -99,7 +108,7 @@ const FeeManagement = () => {
       })
       .catch(() => toast.error('Failed to load students'))
       .finally(() => setLoadingStudents(false));
-  }, [selectedClass, selectedSection, search, initialSyncing, monthlyStudentId]);
+  }, [selectedClass, selectedSection, search, initialSyncing]);
 
   const handleReceiptPrint = () => {
     printElement(receiptRef.current, `Receipt_${activeReceipt?.receiptNo || 'payment'}`);
@@ -192,9 +201,20 @@ const FeeManagement = () => {
   ];
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="relative space-y-6 pb-12 min-h-[85vh]">
+      {/* Background School Logo Watermark: ONLY displayed in Monthly Fee Management section */}
+      {activeTab === 'monthly_class' && (
+        <div className="mt-10 pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden z-0 select-none no-print">
+          <img
+            src="/logo.png"
+            alt="School Logo"
+            className="w-[520px] max-w-[85vw] max-h-[85vh] object-contain opacity-20 pointer-events-none"
+          />
+        </div>
+      )}
+
       {/* Title Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-200 pb-4 no-print">
+      <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-200 pb-4 no-print">
         <div>
           <h2 className="text-2xl font-black text-navy-900 flex items-center gap-2">
             <IndianRupee className="h-7 w-7 text-schoolGreen-800" />
@@ -207,6 +227,18 @@ const FeeManagement = () => {
 
         {/* View Switcher Tabs */}
         <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 shrink-0 overflow-x-auto">
+          <button
+            onClick={() => setActiveTab('monthly_class')}
+            className={`flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-md transition-all ${
+              activeTab === 'monthly_class'
+                ? 'bg-navy-900 text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <IndianRupee className="h-4 w-4" />
+            Monthly Fee Management
+          </button>
+
           <button
             onClick={() => setActiveTab('monthly_student')}
             className={`flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-md transition-all ${
@@ -233,6 +265,45 @@ const FeeManagement = () => {
         </div>
       </div>
 
+      {/* TAB 1: MAIN MONTHLY FEE MANAGEMENT SECTION (SHOWS LOGO IN BG) */}
+      {activeTab === 'monthly_class' && (
+        <div className="relative z-10 space-y-6 pt-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
+            <div
+              onClick={() => setActiveTab('monthly_student')}
+              className="group cursor-pointer rounded-card border-2 border-gray-200 bg-white/90 backdrop-blur-xs p-6 shadow-flat hover:border-navy-900 hover:shadow-premium transition-all space-y-3"
+            >
+              <div className="h-12 w-12 rounded-xl bg-navy-50 text-navy-900 flex items-center justify-center group-hover:bg-navy-900 group-hover:text-white transition-colors shadow-xs">
+                <Calendar className="h-6 w-6" />
+              </div>
+              <h3 className="text-base font-bold text-navy-900">Student 12-Month Matrix</h3>
+              <p className="text-xs text-gray-500 font-medium leading-relaxed">
+                View complete 12-month fee breakdown for individual students, record payments, calculate carry-forward balances, and print instant receipts.
+              </p>
+              <span className="inline-flex items-center text-xs font-bold text-navy-900 group-hover:translate-x-1 transition-transform">
+                Open Matrix &rarr;
+              </span>
+            </div>
+
+            <div
+              onClick={() => setActiveTab('ledger')}
+              className="group cursor-pointer rounded-card border-2 border-gray-200 bg-white/90 backdrop-blur-xs p-6 shadow-flat hover:border-navy-900 hover:shadow-premium transition-all space-y-3"
+            >
+              <div className="h-12 w-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center group-hover:bg-emerald-700 group-hover:text-white transition-colors shadow-xs">
+                <FileText className="h-6 w-6" />
+              </div>
+              <h3 className="text-base font-bold text-navy-900">Receipts Ledger</h3>
+              <p className="text-xs text-gray-500 font-medium leading-relaxed">
+                Search all students across classes, view complete transaction histories, generate itemized payment ledgers, and reprint historical fee receipts.
+              </p>
+              <span className="inline-flex items-center text-xs font-bold text-emerald-800 group-hover:translate-x-1 transition-transform">
+                Open Ledger &rarr;
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB 2: STUDENT 12-MONTH MATRIX */}
       {activeTab === 'monthly_student' && (
         <div className="space-y-6">
@@ -246,7 +317,7 @@ const FeeManagement = () => {
                 onSectionChange={setSelectedSection}
               />
               <div className="w-full sm:w-64">
-                <SearchBar value={search} onChange={setSearch} placeholder="Search student name..." />
+                <SearchBar value={search} onChange={setSearch} placeholder="Search student name or SR no..." />
               </div>
             </div>
 
@@ -258,7 +329,15 @@ const FeeManagement = () => {
                 </label>
                 <select
                   value={monthlyStudentId}
-                  onChange={(e) => setMonthlyStudentId(e.target.value)}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setMonthlyStudentId(id);
+                    const selected = students.find(s => s._id === id);
+                    if (selected) {
+                      if (selected.class) setSelectedClass(selected.class);
+                      if (selected.section !== undefined) setSelectedSection(selected.section || '');
+                    }
+                  }}
                   className="w-full sm:max-w-md rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
                 >
                   {students.map((st) => (
@@ -282,7 +361,7 @@ const FeeManagement = () => {
       {activeTab === 'ledger' && (
         <div className="space-y-6">
           <div className="rounded-card border border-gray-200 bg-white p-5 shadow-flat flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between no-print">
-            <SearchBar value={search} onChange={setSearch} placeholder="Search by student name..." />
+            <SearchBar value={search} onChange={setSearch} placeholder="Search by student name or SR no..." />
             <ClassSectionFilter
               selectedClass={selectedClass}
               onClassChange={setSelectedClass}

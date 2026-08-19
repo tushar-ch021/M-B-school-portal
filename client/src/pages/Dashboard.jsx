@@ -23,8 +23,15 @@ import toast from 'react-hot-toast';
 
 const Dashboard = () => {
   const { branding } = useBranding();
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem('cached_dashboard_stats');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => !stats);
   const [uploadingSig, setUploadingSig] = useState(false);
   const [confirmDeleteSig, setConfirmDeleteSig] = useState(false);
   const [dashboardClass, setDashboardClass] = useState('');
@@ -35,12 +42,24 @@ const Dashboard = () => {
   useEffect(() => {
     let cancelled = false;
     const fetchStats = async () => {
-      setLoading(true);
+      // If we don't have stats yet or a class/section filter is applied, show loading
+      if (!stats || dashboardClass || dashboardSection) {
+        setLoading(true);
+      }
       try {
         const data = await feeService.getDashboardStats(dashboardClass, dashboardSection);
-        if (!cancelled) setStats(data);
+        if (!cancelled) {
+          setStats(data);
+          if (!dashboardClass && !dashboardSection) {
+            try {
+              sessionStorage.setItem('cached_dashboard_stats', JSON.stringify(data));
+            } catch {
+              // Ignore storage errors
+            }
+          }
+        }
       } catch (err) {
-        if (!cancelled) toast.error('Failed to load dashboard metrics');
+        if (!cancelled && !stats) toast.error('Failed to load dashboard metrics');
       } finally {
         if (!cancelled) setLoading(false);
       }

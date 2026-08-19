@@ -60,14 +60,23 @@ const getTCRecords = asyncHandler(async (req, res) => {
   const { search } = req.query;
   const query = { tcIssued: true };
 
-  if (search) {
-    const safeSearch = escapeRegex(search);
+  if (search && search.trim()) {
+    const safeSearch = escapeRegex(search.trim());
     const searchRegex = new RegExp(safeSearch, 'i');
     query.$or = [
       { firstName: searchRegex },
       { lastName: searchRegex },
       { tcNumber: searchRegex },
-      { serialNo: searchRegex }
+      { serialNo: searchRegex },
+      {
+        $expr: {
+          $regexMatch: {
+            input: { $concat: ['$firstName', ' ', '$lastName'] },
+            regex: safeSearch,
+            options: 'i'
+          }
+        }
+      }
     ];
   }
 

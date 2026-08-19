@@ -66,13 +66,15 @@ const getCertificates = asyncHandler(async (req, res) => {
     .populate('issuedBy', 'name email signatureUrl')
     .sort({ createdAt: -1 });
 
-  if (search) {
-    const s = search.toLowerCase();
+  if (search && search.trim()) {
+    const s = search.trim().toLowerCase();
     certificates = certificates.filter((cert) => {
       const studentName = cert.student ? `${cert.student.firstName} ${cert.student.lastName}`.toLowerCase() : '';
-      const certNo = cert.certificateNo.toLowerCase();
-      const title = cert.title.toLowerCase();
-      return studentName.includes(s) || certNo.includes(s) || title.includes(s);
+      const serialNo = cert.student?.serialNo ? cert.student.serialNo.toLowerCase() : '';
+      const rollNo = cert.student?.rollNo ? cert.student.rollNo.toLowerCase() : '';
+      const certNo = cert.certificateNo ? cert.certificateNo.toLowerCase() : '';
+      const title = cert.title ? cert.title.toLowerCase() : '';
+      return studentName.includes(s) || serialNo.includes(s) || rollNo.includes(s) || certNo.includes(s) || title.includes(s);
     });
   }
 

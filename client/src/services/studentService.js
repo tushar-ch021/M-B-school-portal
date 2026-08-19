@@ -84,6 +84,25 @@ const studentService = {
   failStudent: async (id, failData) => {
     const response = await api.put(`/students/${id}/fail`, failData);
     return response.data;
+  },
+
+  checkSerialNo: async (serialNo, excludeId = '') => {
+    const params = { serialNo };
+    if (excludeId) params.excludeId = excludeId;
+    const response = await api.get('/students/check-serial', { params });
+    return response.data;
+  },
+
+  generateSerialNo: async (academicYear = '') => {
+    const params = {};
+    if (academicYear) params.academicYear = academicYear;
+    const response = await api.get('/students/generate-serial', { params });
+    return response.data;
+  },
+
+  getLastSerialNo: async () => {
+    const response = await api.get('/students/last-serial');
+    return response.data;
   }
 };
 

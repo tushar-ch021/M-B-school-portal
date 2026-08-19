@@ -5,6 +5,7 @@ const FeeRecord = require('../models/FeeRecord');
 const MonthlyFee = require('../models/MonthlyFee');
 const { uploadAndOptimize } = require('../utils/cloudinaryUpload');
 const { generateStudentSerial } = require('../utils/serialNoGenerator');
+const { invalidateDashboardCache } = require('./feeController');
 const cloudinary = require('../config/cloudinary');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -101,11 +102,23 @@ const admitStudent = asyncHandler(async (req, res) => {
     officeAddress,
     email,
     tuitionFee,
-    transportFee
+    transportFee,
+    serialNo: customSerialNo
   } = req.body;
 
-  // Generate atomic serial number
-  const serialNo = await generateStudentSerial(academicYear);
+  let finalSerialNo = (customSerialNo || '').trim();
+  if (finalSerialNo) {
+    const existingStudent = await Student.findOne({
+      serialNo: new RegExp(`^${escapeRegex(finalSerialNo)}$`, 'i')
+    });
+    if (existingStudent) {
+      res.status(400);
+      throw new Error(`Serial number "${finalSerialNo}" already exists`);
+    }
+  } else {
+    // Generate atomic serial number if not provided
+    finalSerialNo = await generateStudentSerial(academicYear);
+  }
 
   const isTransport = usesTransport === 'true' || usesTransport === true;
   const parsedTuition = tuitionFee !== undefined ? (Number(tuitionFee) || 0) : 0;
@@ -113,7 +126,7 @@ const admitStudent = asyncHandler(async (req, res) => {
   const calculatedTotalFee = parsedTuition + (isTransport ? parsedTransport : 0);
 
   const student = await Student.create({
-    serialNo,
+    serialNo: finalSerialNo,
     apaarId: apaarId || '',
     aadharNo: aadharNo || '',
     nationality: nationality || 'Indian',
@@ -159,6 +172,9 @@ const admitStudent = asyncHandler(async (req, res) => {
     isActive: true
   });
 
+  // Invalidate in-memory dashboard metrics cache
+  invalidateDashboardCache();
+
   res.status(201).json(student);
 });
 
@@ -169,22 +185,43 @@ const getStudents = asyncHandler(async (req, res) => {
   const { className, section, search, page = 1, limit = 20 } = req.query;
   const query = { isActive: true, isRemoved: { $ne: true } };
 
-  if (className) {
-    query.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
-  }
-  if (section) {
-    query.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
-  }
-
-  // Handle keyword search for name or serial number
-  if (search) {
-    const safeSearch = escapeRegex(search);
+  // Handle keyword search for name, serial number, roll number, father name, or full name
+  if (search && search.trim()) {
+    const safeSearch = escapeRegex(search.trim());
     const searchRegex = new RegExp(safeSearch, 'i');
     query.$or = [
       { firstName: searchRegex },
       { lastName: searchRegex },
-      { serialNo: searchRegex }
+      { serialNo: searchRegex },
+      { rollNo: searchRegex },
+      { fatherName: searchRegex },
+      { contactNo: searchRegex },
+      {
+        $expr: {
+          $regexMatch: {
+            input: { $concat: ['$firstName', ' ', '$lastName'] },
+            regex: safeSearch,
+            options: 'i'
+          }
+        }
+      }
     ];
+
+    // If a class or section was explicitly specified alongside search, allow filter to narrow if both exist,
+    // but if searching globally without matching class, let global search take priority
+    if (className) {
+      query.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
+    }
+    if (section) {
+      query.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
+    }
+  } else {
+    if (className) {
+      query.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
+    }
+    if (section) {
+      query.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
+    }
   }
 
   const pageNum = parseInt(page, 10) || 1;
@@ -298,9 +335,24 @@ const updateStudent = asyncHandler(async (req, res) => {
     : student.usesTransport;
   const tuition = req.body.tuitionFee !== undefined ? (Number(req.body.tuitionFee) || 0) : (student.tuitionFee ?? 0);
   const transport = req.body.transportFee !== undefined ? (Number(req.body.transportFee) || 0) : (student.transportFee ?? 0);
+  let updatedSerialNo = student.serialNo;
+  if (req.body.serialNo && req.body.serialNo.trim() !== student.serialNo) {
+    const trimmedSerial = req.body.serialNo.trim();
+    const existing = await Student.findOne({
+      serialNo: new RegExp(`^${escapeRegex(trimmedSerial)}$`, 'i'),
+      _id: { $ne: student._id }
+    });
+    if (existing) {
+      res.status(400);
+      throw new Error(`Serial number "${trimmedSerial}" already exists`);
+    }
+    updatedSerialNo = trimmedSerial;
+  }
+
   const total = tuition + (isTransport ? transport : 0);
 
   const fieldsToUpdate = {
+    serialNo: updatedSerialNo,
     apaarId: req.body.apaarId !== undefined ? req.body.apaarId : student.apaarId,
     aadharNo: req.body.aadharNo !== undefined ? req.body.aadharNo : student.aadharNo,
     nationality: req.body.nationality !== undefined ? req.body.nationality : student.nationality,
@@ -442,6 +494,9 @@ const removeStudent = asyncHandler(async (req, res) => {
     { new: true, runValidators: false }
   );
 
+  // Invalidate in-memory dashboard metrics cache
+  invalidateDashboardCache();
+
   res.status(200).json({ success: true, message: 'Student has been removed successfully', student: updatedStudent });
 });
 
@@ -459,13 +514,23 @@ const getRemovedStudents = asyncHandler(async (req, res) => {
     query.section = section;
   }
 
-  if (search) {
-    const safeSearch = escapeRegex(search);
+  if (search && search.trim()) {
+    const safeSearch = escapeRegex(search.trim());
     const searchRegex = new RegExp(safeSearch, 'i');
     query.$or = [
       { firstName: searchRegex },
       { lastName: searchRegex },
-      { serialNo: searchRegex }
+      { serialNo: searchRegex },
+      { rollNo: searchRegex },
+      {
+        $expr: {
+          $regexMatch: {
+            input: { $concat: ['$firstName', ' ', '$lastName'] },
+            regex: safeSearch,
+            options: 'i'
+          }
+        }
+      }
     ];
   }
 
@@ -515,6 +580,9 @@ const restoreStudent = asyncHandler(async (req, res) => {
     { new: true, runValidators: false }
   );
 
+  // Invalidate in-memory dashboard metrics cache
+  invalidateDashboardCache();
+
   res.status(200).json({ success: true, message: 'Student has been restored successfully', student: updatedStudent });
 });
 
@@ -543,6 +611,63 @@ const failStudent = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Check if a student serial number is already taken
+// @route   GET /api/students/check-serial
+// @access  Private
+const checkSerialNo = asyncHandler(async (req, res) => {
+  const { serialNo, excludeId } = req.query;
+  if (!serialNo || !serialNo.trim()) {
+    return res.status(200).json({ exists: false, message: 'Serial number is empty' });
+  }
+
+  const safeSerial = escapeRegex(serialNo.trim());
+  const query = {
+    serialNo: new RegExp(`^${safeSerial}$`, 'i')
+  };
+
+  if (excludeId && mongoose.Types.ObjectId.isValid(excludeId)) {
+    query._id = { $ne: excludeId };
+  }
+
+  const student = await Student.findOne(query).select('serialNo firstName lastName class');
+  if (student) {
+    return res.status(200).json({
+      exists: true,
+      message: 'Serial number already exists',
+      student: {
+        firstName: student.firstName,
+        lastName: student.lastName,
+        class: student.class
+      }
+    });
+  }
+
+  return res.status(200).json({ exists: false, message: 'Serial number is available' });
+});
+
+// @desc    Generate a new unique student serial number preview
+// @route   GET /api/students/generate-serial
+// @access  Private
+const getGeneratedSerialNo = asyncHandler(async (req, res) => {
+  const { academicYear } = req.query;
+  const serialNo = await generateStudentSerial(academicYear);
+  res.status(200).json({ serialNo });
+});
+
+// @desc    Get the last used student serial number along with student name and class
+// @route   GET /api/students/last-serial
+// @access  Private
+const getLastSerialNo = asyncHandler(async (req, res) => {
+  const lastStudent = await Student.findOne({ serialNo: { $exists: true, $ne: '' } })
+    .sort({ createdAt: -1 })
+    .select('serialNo firstName lastName class section')
+    .lean();
+
+  res.status(200).json({
+    lastStudent: lastStudent || null
+  });
+});
+
 module.exports = {
   admitStudent,
   getStudents,
@@ -552,5 +677,8 @@ module.exports = {
   removeStudent,
   getRemovedStudents,
   restoreStudent,
-  failStudent
+  failStudent,
+  checkSerialNo,
+  getGeneratedSerialNo,
+  getLastSerialNo
 };

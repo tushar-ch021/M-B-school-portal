@@ -6,6 +6,7 @@ const apaarRegex = /^\d{12}$/;
 
 // Student Admission Form validation rules
 export const admissionSchema = z.object({
+  serialNo: z.string().min(1, 'Serial number is required').trim(),
   firstName: z.string().min(2, 'First name must be at least 2 characters').trim(),
   lastName: z.string().min(1, 'Last name is required').trim(),
   dob: z.string().min(1, 'Date of birth is required'),

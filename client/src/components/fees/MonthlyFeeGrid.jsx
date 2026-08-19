@@ -28,6 +28,11 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
   const [remark, setRemark] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // March Month Compensation states
+  const [applyCompensation, setApplyCompensation] = useState(false);
+  const [compensationInput, setCompensationInput] = useState('');
+  const [compensationRemarkInput, setCompensationRemarkInput] = useState('');
+
   // Payment Success Receipt Modal states
   const [successReceiptData, setSuccessReceiptData] = useState(null);
   const [successModalOpen, setSuccessModalOpen] = useState(false);
@@ -157,60 +162,81 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
       ? item.tuitionFee
       : Math.max(0, baseDueNoCarried - transportVal - otherVal);
 
-    let paidTuition = 0;
-    let paidTransport = 0;
-    let paidOther = 0;
-    let paidCarried = 0;
+    // Cumulative paid amounts (including any approved concessions/compensations)
+    const paid = Number(item.amountPaid) || 0;
+    const compensation = Number(item.compensationAmount) || 0;
+    const totalSettled = paid + compensation;
 
-    if (item.payments && item.payments.length > 0) {
-      item.payments.forEach(p => {
-        paidTuition += p.tuitionPaid || 0;
-        paidTransport += p.transportPaid || 0;
-        paidOther += p.otherPaid || 0;
-        paidCarried += p.carriedPaid || 0;
-      });
+    // Total due for this month (including carried if checked)
+    const effectiveTotalDue = isCarryChecked
+      ? (baseDueNoCarried + prevDueVal)
+      : (item.amountDue || 0);
+
+    // Net remaining uncollected balance for this month
+    const netRemainingMonthDue = Math.max(0, effectiveTotalDue - totalSettled);
+
+    // CRITICAL: If month is fully settled or has ₹0 dues left, all category payment inputs MUST be 0!
+    if (netRemainingMonthDue === 0) {
+      let otherFeesBreakdown = [];
+      if (item.otherFees && item.otherFees.length > 0) {
+        otherFeesBreakdown = item.otherFees.map(fee => ({
+          category: fee.category,
+          due: 0
+        }));
+      } else if (otherVal > 0) {
+        otherFeesBreakdown = [{
+          category: item.otherFeeType || 'Other Fee',
+          due: 0
+        }];
+      }
+
+      return {
+        tuition: '0',
+        transport: '0',
+        other: '0',
+        carried: '0',
+        otherFeesBreakdown
+      };
     }
 
-    const totalCategoryPaid = paidTuition + paidTransport + paidOther + paidCarried;
-    const paid = item.amountPaid || 0;
+    // Greedily allocate totalSettled across category dues in priority order: Carried -> Tuition -> Transport -> Other
+    let remSettled = totalSettled;
 
-    let dueTuition, dueTransport, dueOther, dueCarried;
+    const paidCarried = Math.min(remSettled, carriedVal);
+    remSettled = Math.max(0, remSettled - paidCarried);
 
-    if (totalCategoryPaid === 0 && paid > 0) {
-      // Fallback to greedy allocation for legacy payments
-      let rem = paid;
+    const paidTuition = Math.min(remSettled, tuitionVal);
+    remSettled = Math.max(0, remSettled - paidTuition);
 
-      dueCarried = carriedVal;
-      if (rem >= dueCarried) { rem -= dueCarried; dueCarried = 0; } else { dueCarried -= rem; rem = 0; }
+    const paidTransport = Math.min(remSettled, transportVal);
+    remSettled = Math.max(0, remSettled - paidTransport);
 
-      dueTuition = tuitionVal;
-      if (rem >= dueTuition) { rem -= dueTuition; dueTuition = 0; } else { dueTuition -= rem; rem = 0; }
+    const paidOther = Math.min(remSettled, otherVal);
+    remSettled = Math.max(0, remSettled - paidOther);
 
-      dueTransport = transportVal;
-      if (rem >= dueTransport) { rem -= dueTransport; dueTransport = 0; } else { dueTransport -= rem; rem = 0; }
-
-      dueOther = otherVal;
-      if (rem >= dueOther) { rem -= dueOther; dueOther = 0; } else { dueOther -= rem; rem = 0; }
-    } else {
-      dueTuition = Math.max(0, tuitionVal - paidTuition);
-      dueTransport = Math.max(0, transportVal - paidTransport);
-      dueOther = Math.max(0, otherVal - paidOther);
-      dueCarried = Math.max(0, carriedVal - paidCarried);
-    }
+    // Remaining due per category (guaranteed: dueCarried + dueTuition + dueTransport + dueOther === netRemainingMonthDue)
+    const dueCarried = Math.max(0, carriedVal - paidCarried);
+    const dueTuition = Math.max(0, tuitionVal - paidTuition);
+    const dueTransport = Math.max(0, transportVal - paidTransport);
+    const dueOther = Math.max(0, otherVal - paidOther);
 
     let otherFeesBreakdown = [];
     if (item.otherFees && item.otherFees.length > 0) {
+      let remPaidOther = paidOther;
       item.otherFees.forEach(fee => {
+        const feeAmount = fee.amount || 0;
+        const feePaid = Math.min(remPaidOther, feeAmount);
+        remPaidOther = Math.max(0, remPaidOther - feePaid);
         otherFeesBreakdown.push({
           category: fee.category,
-          due: Math.max(0, fee.amount - (fee.paid || 0))
+          due: Math.max(0, feeAmount - feePaid)
         });
       });
     } else if (otherVal > 0) {
-      otherFeesBreakdown.push({
+      otherFeesBreakdown = [{
         category: item.otherFeeType || 'Other Fee',
         due: dueOther
-      });
+      }];
     }
 
     return {
@@ -234,8 +260,72 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
       newOtherInputs[item.category] = item.due.toString();
     });
     setOtherPayInputs(newOtherInputs);
-
     setCarriedPayInput(inputs.carried);
+  };
+
+  const handleCompensationToggle = (e) => {
+    const isChecked = e.target.checked;
+    setApplyCompensation(isChecked);
+    if (!isChecked) {
+      setCompensationInput('');
+      setCompensationRemarkInput('');
+      const prevDue = (selectedMonthItem && selectedMonthItem.monthIndex > 1)
+        ? Math.max(0, ((data?.monthlyMatrix || []).find(m => m.monthIndex === selectedMonthItem.monthIndex - 1)?.amountDue || 0) - ((data?.monthlyMatrix || []).find(m => m.monthIndex === selectedMonthItem.monthIndex - 1)?.amountPaid || 0))
+        : 0;
+      const inputs = computeCategoryBreakdownInputs(selectedMonthItem, carryForwardChecked, prevDue);
+      setTuitionPayInput(inputs.tuition);
+      setTransportPayInput(inputs.transport);
+      const newOtherInputs = {};
+      inputs.otherFeesBreakdown.forEach(of => {
+        newOtherInputs[of.category] = of.due.toString();
+      });
+      setOtherPayInputs(newOtherInputs);
+      setCarriedPayInput(inputs.carried);
+    }
+  };
+
+  const handleCompensationAmountChange = (val) => {
+    setCompensationInput(val);
+    const numComp = Math.max(0, Number(val) || 0);
+    const prevDue = (selectedMonthItem && selectedMonthItem.monthIndex > 1)
+      ? Math.max(0, ((data?.monthlyMatrix || []).find(m => m.monthIndex === selectedMonthItem.monthIndex - 1)?.amountDue || 0) - ((data?.monthlyMatrix || []).find(m => m.monthIndex === selectedMonthItem.monthIndex - 1)?.amountPaid || 0))
+      : 0;
+    const rawInputs = computeCategoryBreakdownInputs(selectedMonthItem, carryForwardChecked, prevDue);
+
+    // Deduct compensation strictly in order: Tuition Fee -> Transport Fee -> Other Fees -> Carried Due
+    let remainingComp = numComp;
+
+    // 1. Deduct from Tuition Fee
+    const rawTuition = Number(rawInputs.tuition) || 0;
+    const tuitionDeduction = Math.min(remainingComp, rawTuition);
+    const newTuitionPay = Math.max(0, rawTuition - tuitionDeduction);
+    remainingComp = Math.max(0, remainingComp - tuitionDeduction);
+    setTuitionPayInput(newTuitionPay.toString());
+
+    // 2. Deduct from Transport Fee
+    const rawTransport = Number(rawInputs.transport) || 0;
+    const transportDeduction = Math.min(remainingComp, rawTransport);
+    const newTransportPay = Math.max(0, rawTransport - transportDeduction);
+    remainingComp = Math.max(0, remainingComp - transportDeduction);
+    setTransportPayInput(newTransportPay.toString());
+
+    // 3. Deduct from Other Fees (e.g. Exam Fee, Activity Fee)
+    const newOtherInputs = {};
+    rawInputs.otherFeesBreakdown.forEach(of => {
+      const rawOther = Number(of.due) || 0;
+      const otherDeduction = Math.min(remainingComp, rawOther);
+      const newOtherPay = Math.max(0, rawOther - otherDeduction);
+      remainingComp = Math.max(0, remainingComp - otherDeduction);
+      newOtherInputs[of.category] = newOtherPay.toString();
+    });
+    setOtherPayInputs(newOtherInputs);
+
+    // 4. Deduct from Carried Due (if any compensation still remains)
+    const rawCarried = Number(rawInputs.carried) || 0;
+    const carriedDeduction = Math.min(remainingComp, rawCarried);
+    const newCarriedPay = Math.max(0, rawCarried - carriedDeduction);
+    remainingComp = Math.max(0, remainingComp - carriedDeduction);
+    setCarriedPayInput(newCarriedPay.toString());
   };
 
   const handleOpenPaymentModal = (item) => {
@@ -246,6 +336,9 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
 
     setSelectedMonthItem(item);
     setCarryForwardChecked(false);
+    setApplyCompensation(false);
+    setCompensationInput('');
+    setCompensationRemarkInput('');
 
     const prevItem = (item && item.monthIndex > 1)
       ? (data?.monthlyMatrix || []).find(m => m.monthIndex === item.monthIndex - 1)
@@ -271,13 +364,16 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
 
   const handlePaymentSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedMonthItem || totalPaymentSum <= 0) {
-      toast.error('Please enter a valid non-zero payment amount across fee categories');
+    const compAmount = (selectedMonthItem.month === 'March' && applyCompensation) ? Number(compensationInput) || 0 : 0;
+    const compRemark = (selectedMonthItem.month === 'March' && applyCompensation) ? compensationRemarkInput.trim() : '';
+
+    if (!selectedMonthItem || (totalPaymentSum <= 0 && compAmount <= 0)) {
+      toast.error('Please enter a valid payment amount or compensation amount');
       return;
     }
 
     setSubmitting(true);
-    const toastId = toast.loading(`Processing ₹${totalPaymentSum} payment for ${selectedMonthItem.month}...`);
+    const toastId = toast.loading(`Processing ${totalPaymentSum > 0 ? `₹${totalPaymentSum}` : 'settlement'} for ${selectedMonthItem.month}...`);
 
     try {
       const res = await feeService.collectMonthlyFeePayment({
@@ -293,6 +389,8 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
           paid: Number(otherPayInputs[category]) || 0
         })),
         carriedPaid: Number(carriedPayInput) || 0,
+        compensationAmount: compAmount,
+        compensationRemark: compRemark,
         paymentMode,
         remark: remark.trim() || `Monthly Fee for ${selectedMonthItem.month}`,
         carryForwardPreviousDue: carryForwardChecked
@@ -302,7 +400,7 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
       
       const priorPaid = selectedMonthItem.amountPaid || 0;
       const openingDues = Math.max(0, effectiveDue - priorPaid);
-      const remainingBalance = Math.max(0, openingDues - totalPaymentSum);
+      const remainingBalance = Math.max(0, openingDues - totalPaymentSum - compAmount);
 
       setSuccessReceiptData(res?.payment ? { ...res.payment, student } : {
         student,
@@ -311,6 +409,8 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
         totalDues: openingDues,
         totalReceived: totalPaymentSum,
         totalBalance: remainingBalance,
+        compensationAmount: compAmount,
+        compensationRemark: compRemark,
         amountPaid: totalPaymentSum,
         paymentMode,
         date: new Date(),
@@ -338,7 +438,17 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
   }
 
   if (!data) {
-    return <div className="p-6 text-center text-xs text-gray-500 font-semibold">Select a student to load monthly fee matrix.</div>;
+    return (
+      <div className="rounded-card border border-gray-200 bg-white/80 backdrop-blur-xs p-12 text-center shadow-flat flex flex-col items-center justify-center space-y-3">
+        <div className="h-16 w-16 rounded-full bg-navy-50 border border-navy-100 flex items-center justify-center text-navy-900 shadow-xs">
+          <Calendar className="h-8 w-8 text-schoolGreen-800" />
+        </div>
+        <h3 className="text-base font-bold text-navy-900">Student Fee Matrix</h3>
+        <p className="text-xs text-gray-500 font-medium max-w-sm">
+          Select a student from the dropdown above to view and manage their 12-month fee breakdown, payment logs, and receipts.
+        </p>
+      </div>
+    );
   }
 
   const student = data.student || {};
@@ -384,7 +494,8 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {matrix.map((item) => {
           const theme = FEE_STATUS_THEME[item.status] || FEE_STATUS_THEME['Not Set'];
-          const balance = Math.max(0, item.amountDue - item.amountPaid);
+          const compVal = item.compensationAmount || 0;
+          const balance = Math.max(0, item.amountDue - (item.amountPaid + compVal));
 
           return (
             <div
@@ -422,6 +533,13 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
                     <p className="font-extrabold text-schoolGreen-900">₹{item.amountPaid}</p>
                   </div>
                 </div>
+
+                {compVal > 0 && (
+                  <div className="mb-2 text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-300 px-2 py-1 rounded-md flex items-center justify-between">
+                    <span>🏷️ Compensation: ₹{compVal}</span>
+                    {item.compensationRemark && <span className="text-[9px] text-amber-700 italic">({item.compensationRemark})</span>}
+                  </div>
+                )}
 
                 {item.carriedForwardFrom?.amount > 0 && (
                   <div className="mb-2 text-[10px] font-bold text-purple-950 bg-purple-50 border border-purple-200 px-2 py-1 rounded-md">
@@ -537,6 +655,69 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
               </div>
             )}
 
+            {/* March Month Special Compensation / Concession Section */}
+            {selectedMonthItem.month === 'March' && (
+              <div className="bg-amber-50/90 border-2 border-amber-300 rounded-xl p-3.5 space-y-3 shadow-xs">
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    id="marchCompensationCheck"
+                    checked={applyCompensation}
+                    onChange={handleCompensationToggle}
+                    className="h-4 w-4 text-navy-900 rounded border-amber-400 focus:ring-navy-900 cursor-pointer"
+                  />
+                  <label htmlFor="marchCompensationCheck" className="text-xs font-black text-amber-950 cursor-pointer flex items-center gap-1.5">
+                    <span>🏷️ Apply March Month Fee Compensation / Concession</span>
+                  </label>
+                </div>
+
+                {applyCompensation && (
+                  <div className="space-y-3 pt-2 border-t border-amber-200">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-900 uppercase tracking-wider mb-1">
+                          Compensation Amount (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="e.g. 500"
+                          value={compensationInput}
+                          onChange={(e) => handleCompensationAmountChange(e.target.value)}
+                          className="w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-950 focus:border-navy-900 focus:ring-1 focus:ring-navy-900 shadow-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-900 uppercase tracking-wider mb-1">
+                          Source / Authority of Compensation *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Approved by Principal / Director"
+                          value={compensationRemarkInput}
+                          onChange={(e) => setCompensationRemarkInput(e.target.value)}
+                          className="w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs text-amber-950 focus:border-navy-900 focus:ring-1 focus:ring-navy-900 shadow-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Calculation Summary Bar */}
+                    <div className="bg-white/90 rounded-lg p-2.5 text-[11px] font-bold text-amber-950 flex flex-wrap items-center justify-between gap-2 border border-amber-300 shadow-xs">
+                      <div>
+                        <span>Original Due: <span className="font-extrabold text-navy-900">₹{effectiveDue - (selectedMonthItem.amountPaid || 0)}</span></span>
+                        <span className="mx-2 text-amber-500">|</span>
+                        <span>Waiver: <span className="font-extrabold text-rose-700">-₹{Number(compensationInput) || 0}</span></span>
+                      </div>
+                      <div className="text-xs font-black text-schoolGreen-900 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-300">
+                        Net Collectible: ₹{Math.max(0, (effectiveDue - (selectedMonthItem.amountPaid || 0)) - (Number(compensationInput) || 0))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Itemized Payment Category Inputs */}
             <div className="space-y-3 bg-gray-50 p-3.5 rounded-xl border border-gray-200">
               <span className="text-[11px] font-black uppercase text-navy-900 tracking-wider block border-b border-gray-200 pb-1">
@@ -642,10 +823,10 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
               />
             </div>
 
-            {totalPaymentSum <= 0 && (
+            {totalPaymentSum <= 0 && (!applyCompensation || Number(compensationInput) <= 0) && (
               <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-semibold flex items-center gap-2">
-                <span>ℹ️</span>
-                <span>This month's fee is already fully settled or has no remaining due. To record a payment, enter an amount in the category fields above.</span>
+                <span>✅</span>
+                <span>Fee for {selectedMonthItem.month} {selectedMonthItem.year} is already fully settled. No pending dues remain.</span>
               </div>
             )}
 
@@ -660,10 +841,10 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
               </button>
               <button
                 type="submit"
-                disabled={submitting || totalPaymentSum <= 0}
+                disabled={submitting || (totalPaymentSum <= 0 && (!applyCompensation || Number(compensationInput) <= 0))}
                 className="flex-1 rounded-lg bg-navy-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-navy-800 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
-                {submitting ? 'Recording...' : 'Submit Payment'}
+                {submitting ? 'Recording...' : (totalPaymentSum <= 0 && (!applyCompensation || Number(compensationInput) <= 0)) ? 'No Dues Pending (₹0)' : 'Submit Payment'}
               </button>
             </div>
           </form>

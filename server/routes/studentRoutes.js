@@ -10,7 +10,10 @@ const {
   removeStudent,
   getRemovedStudents,
   restoreStudent,
-  failStudent
+  failStudent,
+  checkSerialNo,
+  getGeneratedSerialNo,
+  getLastSerialNo
 } = require('../controllers/studentController');
 const { protect } = require('../middleware/authMiddleware');
 const upload = require('../middleware/uploadMiddleware');
@@ -39,6 +42,7 @@ const parseMultipartJson = (req, res, next) => {
 };
 
 const studentValidationRules = [
+  body('serialNo').notEmpty().withMessage('Serial number is required').trim(),
   body('firstName').notEmpty().withMessage('First name is required').trim(),
   body('lastName').notEmpty().withMessage('Last name is required').trim(),
   body('dob').notEmpty().withMessage('Date of birth is required'),
@@ -76,6 +80,11 @@ router.route('/')
     admitStudent
   )
   .get(protect, getStudents);
+
+// Serial number uniqueness check, generator, and last serial lookup (must be BEFORE /:id to avoid param collision)
+router.get('/check-serial', protect, checkSerialNo);
+router.get('/generate-serial', protect, getGeneratedSerialNo);
+router.get('/last-serial', protect, getLastSerialNo);
 
 // Removed students listing (must be BEFORE /:id to avoid param collision)
 router.get('/removed', protect, getRemovedStudents);

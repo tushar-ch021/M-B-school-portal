@@ -23,22 +23,28 @@ const RemovedStudents = () => {
     setLoading(true);
     try {
       const data = await studentService.getRemovedStudents({
-        className: selectedClass,
-        section: selectedSection,
+        className: search.trim() ? '' : selectedClass,
+        section: search.trim() ? '' : selectedSection,
         search
       });
       // Support both paginated response and legacy array response
-      // Defensive: ensure we always set an array to prevent e.map TypeError
       let studentsList = [];
       if (Array.isArray(data)) {
         studentsList = data;
       } else if (data && Array.isArray(data.students)) {
         studentsList = data.students;
-      } else if (data && typeof data === 'object') {
-        // Unexpected response shape — log and fall back to empty
-        console.warn('getRemovedStudents returned unexpected shape:', data);
       }
       setStudents(studentsList);
+
+      // Auto-sync Class & Section filter to match top search result if searching
+      if (search.trim() && studentsList.length > 0) {
+        if (studentsList[0].class && studentsList[0].class !== selectedClass) {
+          setSelectedClass(studentsList[0].class);
+        }
+        if (studentsList[0].section !== undefined && studentsList[0].section !== selectedSection) {
+          setSelectedSection(studentsList[0].section || '');
+        }
+      }
     } catch (err) {
       toast.error('Failed to load removed students');
     } finally {
@@ -95,7 +101,7 @@ const RemovedStudents = () => {
 
       {/* Filters */}
       <div className="rounded-card border border-gray-200 bg-white p-5 shadow-flat flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between no-print">
-        <SearchBar value={search} onChange={setSearch} />
+        <SearchBar value={search} onChange={setSearch} placeholder="Search by student name or SR no..." />
         <ClassSectionFilter
           selectedClass={selectedClass}
           onClassChange={setSelectedClass}

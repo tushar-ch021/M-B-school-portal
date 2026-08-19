@@ -217,11 +217,24 @@ const getStudentFeeSummary = asyncHandler(async (req, res) => {
   });
 });
 
+// In-memory cache for dashboard analytics to achieve instant sub-millisecond responses
+let dashboardCache = {
+  data: null,
+  expiresAt: 0
+};
+
 // @desc    Get overall fee collection dashboard analytics
 // @route   GET /api/fees/dashboard-stats
 // @access  Private
 const getDashboardStats = asyncHandler(async (req, res) => {
   const { className, section } = req.query;
+
+  const isGlobal = !className && !section;
+
+  // Serve from memory cache if available and not expired
+  if (isGlobal && dashboardCache.data && Date.now() < dashboardCache.expiresAt) {
+    return res.status(200).json(dashboardCache.data);
+  }
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -243,40 +256,93 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     paymentQueryMonth.student = { $in: matchedStudentIds };
   }
 
-  // Parallelize database queries using Promise.all and lean execution for sub-50ms speed
-  const [
-    todayPayments,
-    monthPayments,
-    activeStudents,
-    transportStudentsCount,
-    studentsThisYearCount,
-    recentAdmissions
-  ] = await Promise.all([
-    FeePayment.find(paymentQueryToday).select('totalReceived').lean(),
-    FeePayment.find(paymentQueryMonth).select('totalReceived').lean(),
-    Student.find(studentQuery).select('totalFee tuitionFee transportFee class section').lean(),
-    Student.countDocuments({ ...studentQuery, usesTransport: true }),
-    Student.countDocuments({ ...studentQuery, createdAt: { $gte: startOfYear } }),
-    Student.find(studentQuery).sort({ createdAt: -1 }).limit(5).select('firstName lastName class section serialNo rollNo photo createdAt').lean()
+  // Parallel database execution using MongoDB server-side aggregations for lightning-fast metrics
+  const [paymentStatsAgg, studentStatsFacet] = await Promise.all([
+    FeePayment.aggregate([
+      { $match: paymentQueryMonth },
+      {
+        $group: {
+          _id: null,
+          totalMonth: { $sum: '$totalReceived' },
+          countMonth: { $sum: 1 },
+          totalToday: {
+            $sum: {
+              $cond: [{ $gte: ['$receiptDate', today] }, '$totalReceived', 0]
+            }
+          },
+          countToday: {
+            $sum: {
+              $cond: [{ $gte: ['$receiptDate', today] }, 1, 0]
+            }
+          }
+        }
+      }
+    ]),
+    Student.aggregate([
+      { $match: studentQuery },
+      {
+        $facet: {
+          metrics: [
+            {
+              $group: {
+                _id: null,
+                totalStudents: { $sum: 1 },
+                totalPendingDues: { $sum: '$totalFee' },
+                transportStudents: {
+                  $sum: { $cond: [{ $eq: ['$usesTransport', true] }, 1, 0] }
+                },
+                studentsThisYear: {
+                  $sum: { $cond: [{ $gte: ['$createdAt', startOfYear] }, 1, 0] }
+                }
+              }
+            }
+          ],
+          recentAdmissions: [
+            { $sort: { createdAt: -1 } },
+            { $limit: 5 },
+            {
+              $project: {
+                firstName: 1,
+                lastName: 1,
+                class: 1,
+                section: 1,
+                serialNo: 1,
+                rollNo: 1,
+                photo: 1,
+                createdAt: 1
+              }
+            }
+          ]
+        }
+      }
+    ])
   ]);
 
-  const totalTodayCollected = todayPayments.reduce((acc, curr) => acc + (curr.totalReceived || 0), 0);
-  const totalMonthCollected = monthPayments.reduce((acc, curr) => acc + (curr.totalReceived || 0), 0);
-  const totalStudents = activeStudents.length;
-  const totalPendingDues = activeStudents.reduce((acc, curr) => acc + (curr.totalFee || 0), 0);
+  const pStats = paymentStatsAgg[0] || {};
+  const sMetrics = studentStatsFacet[0]?.metrics[0] || {};
+  const recentAdmissions = studentStatsFacet[0]?.recentAdmissions || [];
 
-  res.status(200).json({
-    totalTodayCollected,
-    totalMonthCollected,
-    monthlyFeeCollected: totalMonthCollected,
-    totalPendingDues,
-    totalStudents,
-    transportStudents: transportStudentsCount,
-    studentsThisYear: studentsThisYearCount,
-    todayTransactionCount: todayPayments.length,
-    monthTransactionCount: monthPayments.length,
+  const result = {
+    totalTodayCollected: pStats.totalToday || 0,
+    totalMonthCollected: pStats.totalMonth || 0,
+    monthlyFeeCollected: pStats.totalMonth || 0,
+    totalPendingDues: sMetrics.totalPendingDues || 0,
+    totalStudents: sMetrics.totalStudents || 0,
+    transportStudents: sMetrics.transportStudents || 0,
+    studentsThisYear: sMetrics.studentsThisYear || 0,
+    todayTransactionCount: pStats.countToday || 0,
+    monthTransactionCount: pStats.countMonth || 0,
     recentAdmissions
-  });
+  };
+
+  if (isGlobal) {
+    dashboardCache = {
+      data: result,
+      expiresAt: Date.now() + 15000 // Cache for 15 seconds
+    };
+  }
+
+  res.status(200).json(result);
 });
 
 // =========================================================================
@@ -553,6 +619,9 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
     };
   });
 
+  // Invalidate in-memory dashboard cache
+  dashboardCache = { data: null, expiresAt: 0 };
+
   res.status(200).json({
     isConfigured: Boolean(feeConfig || roster.some(r => r.isConfigured)),
     month,
@@ -649,11 +718,14 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
     }
 
     const amountPaid = rec ? rec.amountPaid : 0;
+    const compensationAmount = rec ? (rec.compensationAmount || 0) : 0;
+    const compensationRemark = rec ? (rec.compensationRemark || '') : '';
     let status = 'Not Set';
 
     if (isConfigured) {
-      if (amountDue === 0 || amountPaid >= amountDue) status = 'Paid';
-      else if (amountPaid === 0) status = 'Due';
+      const effectiveSettled = amountPaid + compensationAmount;
+      if (amountDue === 0 || effectiveSettled >= amountDue) status = 'Paid';
+      else if (effectiveSettled === 0) status = 'Due';
       else status = 'Partial';
     } else {
       isConfigured = false;
@@ -673,6 +745,8 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
       otherFeeType,
       otherFees: rec ? (rec.otherFees || []) : [],
       amountPaid,
+      compensationAmount,
+      compensationRemark,
       status,
       payments: rec ? rec.payments : [],
       carriedForwardFrom: rec ? rec.carriedForwardFrom : undefined,
@@ -694,12 +768,16 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
 const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
   const {
     studentId, month, year, amount, paymentMode, remark, carryForwardPreviousDue,
-    tuitionPaid, transportPaid, otherPaid, carriedPaid, otherFeesPaid
+    tuitionPaid, transportPaid, otherPaid, carriedPaid, otherFeesPaid,
+    compensationAmount, compensationRemark, compensationAuthority
   } = req.body;
 
-  if (!studentId || !month || !year || !amount || Number(amount) <= 0) {
+  const parsedAmount = Number(amount) || 0;
+  const parsedComp = (month === 'March' && compensationAmount) ? Number(compensationAmount) || 0 : 0;
+
+  if (!studentId || !month || !year || (parsedAmount <= 0 && parsedComp <= 0)) {
     res.status(400);
-    throw new Error('Please provide studentId, month, year, and a valid payment amount');
+    throw new Error('Please provide studentId, month, year, and a valid payment or compensation amount');
   }
 
   const student = await Student.findById(studentId);
@@ -709,7 +787,7 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
   }
 
   const numYear = Number(year);
-  const paymentAmount = Number(amount);
+  const paymentAmount = parsedAmount;
   const monthIndex = MONTH_NAMES.indexOf(month) + 1;
   const targetYear = computeAcademicYear(month, numYear, req.body.academicYear);
   const actualYear = getMonthYear(targetYear, monthIndex);
@@ -875,6 +953,11 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
     });
   }
 
+  const compAmount = (month === 'March' && parsedComp > 0) ? parsedComp : 0;
+  const compRemark = (month === 'March' && compAmount > 0)
+    ? (compensationRemark || compensationAuthority || '').trim()
+    : '';
+
   record.payments.push({
     amount: paymentAmount,
     paymentMode: paymentMode || 'Cash',
@@ -891,13 +974,23 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
     tuitionPaid: tuitionReceived,
     transportPaid: transportReceived,
     otherPaid: otherReceived,
-    carriedPaid: carriedReceived
+    carriedPaid: carriedReceived,
+    compensationAmount: compAmount,
+    compensationRemark: compRemark
   });
 
   record.amountPaid += paymentAmount;
+  record.tuitionPaid = (record.tuitionPaid || 0) + tuitionReceived;
+  record.transportPaid = (record.transportPaid || 0) + transportReceived;
+  record.otherPaid = (record.otherPaid || 0) + otherReceived;
+  record.carriedPaid = (record.carriedPaid || 0) + carriedReceived;
+  if (compAmount > 0) {
+    record.compensationAmount = (record.compensationAmount || 0) + compAmount;
+    record.compensationRemark = compRemark;
+  }
   await record.save();
 
-  const closingBalance = Math.max(0, record.amountDue - record.amountPaid);
+  const closingBalance = Math.max(0, record.amountDue - (record.amountPaid + (record.compensationAmount || 0)));
 
   let carriedBalance = Math.max(0, carriedDues - carriedReceived);
   let tuitionBalance = Math.max(0, tuitionDues - tuitionReceived);
@@ -970,6 +1063,8 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
     totalDues: openingDues,
     totalReceived: paymentAmount,
     totalBalance: closingBalance,
+    compensationAmount: compAmount,
+    compensationRemark: compRemark,
     paymentMode: paymentMode || 'Cash',
     remark: remark || `Monthly Fee payment for ${month}`,
     collectedBy: req.admin._id
@@ -977,9 +1072,12 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
 
   await feePayment.populate('student');
 
+  // Invalidate in-memory dashboard cache so metrics update instantly
+  dashboardCache = { data: null, expiresAt: 0 };
+
   res.status(200).json({
     success: true,
-    message: `Payment of ₹${paymentAmount} recorded for ${month} ${numYear}`,
+    message: `Payment of ₹${paymentAmount} recorded for ${month} ${numYear}${compAmount > 0 ? ` (with ₹${compAmount} March compensation)` : ''}`,
     data: record,
     payment: feePayment
   });
@@ -1081,12 +1179,19 @@ const setIndividualStudentMonthlyFee = asyncHandler(async (req, res) => {
     await record.save();
   }
 
+  // Invalidate in-memory dashboard cache
+  dashboardCache = { data: null, expiresAt: 0 };
+
   res.status(200).json({
     success: true,
     message: `Monthly fee for ${student.firstName} ${student.lastName} (${month} ${numYear}) set to ₹${totalAmountDue}`,
     data: record
   });
 });
+
+const invalidateDashboardCache = () => {
+  dashboardCache = { data: null, expiresAt: 0 };
+};
 
 module.exports = {
   collectFee,
@@ -1099,5 +1204,6 @@ module.exports = {
   getClassMonthlyFeeOverview,
   getStudentMonthlyFees,
   collectMonthlyFeePayment,
-  setIndividualStudentMonthlyFee
+  setIndividualStudentMonthlyFee,
+  invalidateDashboardCache
 };

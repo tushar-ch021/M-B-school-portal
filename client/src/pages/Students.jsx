@@ -39,15 +39,26 @@ const Students = () => {
     setLoading(true);
     try {
       const data = await studentService.getStudents({
-        className: selectedClass,
-        section: selectedSection,
+        className: search.trim() ? '' : selectedClass,
+        section: search.trim() ? '' : selectedSection,
         search,
         page: currentPage,
         limit: 20
       });
-      setStudents(Array.isArray(data?.students) ? data.students : []);
+      const stList = Array.isArray(data?.students) ? data.students : [];
+      setStudents(stList);
       setTotalPages(data.totalPages || 1);
       setTotalCount(data.totalCount || 0);
+
+      // Auto-sync Class & Section filter to match top search result if searching
+      if (search.trim() && stList.length > 0) {
+        if (stList[0].class && stList[0].class !== selectedClass) {
+          setSelectedClass(stList[0].class);
+        }
+        if (stList[0].section !== undefined && stList[0].section !== selectedSection) {
+          setSelectedSection(stList[0].section || '');
+        }
+      }
     } catch (err) {
       toast.error('Failed to query students records from database');
     } finally {
@@ -119,7 +130,7 @@ const Students = () => {
 
       {/* 2. Search & Double selectors filters bar */}
       <div className="rounded-card border border-gray-200 bg-white p-5 shadow-flat flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between no-print">
-        <SearchBar value={search} onChange={setSearch} />
+        <SearchBar value={search} onChange={setSearch} placeholder="Search by student name or SR no..." />
         
         <ClassSectionFilter
           selectedClass={selectedClass}

@@ -271,6 +271,16 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
                 <td className="border border-gray-400 px-2 py-1 text-right" style={{ color: '#2e7d32' }}>{(payment.totalReceived !== undefined ? payment.totalReceived : (payment.amountPaid || 0)).toFixed(2)}</td>
                 <td className="border border-gray-400 px-2 py-1 text-right text-red-650" style={{ color: '#c62828' }}>{(payment.totalBalance !== undefined ? payment.totalBalance : (payment.remainingBalance || 0)).toFixed(2)}</td>
               </tr>
+              {payment.compensationAmount > 0 && (
+                <tr className="bg-amber-50 font-bold text-amber-950">
+                  <td className="border border-gray-400 px-2 py-1 text-right" colSpan={3}>
+                    March Compensation / Concession {payment.compensationRemark ? `[Auth: ${payment.compensationRemark}]` : ''} :
+                  </td>
+                  <td className="border border-gray-400 px-2 py-1 text-right text-amber-900" colSpan={3}>
+                    -₹{(payment.compensationAmount).toFixed(2)}
+                  </td>
+                </tr>
+              )}
               {/* Adjustable row */}
               <tr className="font-bold text-gray-500">
                 <td className="border border-gray-400 px-2 py-0.5 text-right" colSpan={5}>Adjustable :</td>
@@ -317,6 +327,11 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
                 <span className="font-bold text-gray-900">Remarks:</span> {payment.remark}
               </p>
             )}
+            {payment.compensationAmount > 0 && (
+              <p className="text-[10px] text-amber-900 font-semibold mt-0.5">
+                <span className="font-bold">Compensation Note:</span> ₹{payment.compensationAmount.toFixed(2)} March fee waiver {payment.compensationRemark ? `authorized by "${payment.compensationRemark}"` : ''}
+              </p>
+            )}
           </div>
           <div>
             <table className="w-full border-collapse border border-gray-300 text-[9px] text-gray-500">
@@ -341,6 +356,11 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
           WE THANKFULLY ACKNOWLEDGE THE RECEIPT OF (₹{payment.totalReceived.toFixed(2)}) 
           <br />
           <span className="text-gray-950 font-extrabold">(Rupees {amountInWords(payment.totalReceived)} only)</span>
+          {payment.compensationAmount > 0 && (
+            <div className="text-[9px] font-semibold text-amber-900 normal-case not-italic mt-0.5">
+              * Includes ₹{payment.compensationAmount.toFixed(2)} approved March fee compensation {payment.compensationRemark ? `(Auth: ${payment.compensationRemark})` : ''}
+            </div>
+          )}
         </div>
       </div>
 
