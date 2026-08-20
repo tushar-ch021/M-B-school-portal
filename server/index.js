@@ -153,9 +153,9 @@ app.use('/api/fees', require('./routes/feeRoutes'));
 app.use('/api/attendance', require('./routes/attendanceRoutes'));
 app.use('/api/certificates', require('./routes/certificateRoutes'));
 
-// Root endpoint ping check
+// Root health-check endpoint for uptime monitoring (e.g. cron-job.org / Render)
 app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'OK', timestamp: new Date() });
+  res.status(200).send('OK');
 });
 
 // SPA catch-all: For any GET request that doesn't match an API route or static file,
