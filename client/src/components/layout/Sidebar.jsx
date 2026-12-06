@@ -11,6 +11,7 @@ import {
   CalendarCheck,
   UserCheck,
   Award,
+  Settings,
   LogOut,
   X 
 } from 'lucide-react';
@@ -31,7 +32,8 @@ const Sidebar = ({ isOpen, toggleSidebar }) => {
     { name: 'New Admission', path: '/admission/new', icon: UserPlus },
     { name: 'ID Cards', path: '/id-cards', icon: Contact },
     { name: 'Transfer Certificates', path: '/tc', icon: FileBadge },
-    { name: 'Monthly Fee Management', path: '/fees', icon: Receipt }
+    { name: 'Monthly Fee Management', path: '/fees', icon: Receipt },
+    { name: 'Account Settings', path: '/settings', icon: Settings }
   ];
 
   return (

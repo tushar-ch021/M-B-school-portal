@@ -18,6 +18,26 @@ const authService = {
     return response.data;
   },
 
+  updateAccount: async (payload) => {
+    const response = await api.put('/auth/update-account', payload);
+    return response.data;
+  },
+
+  changePassword: async (payload) => {
+    const response = await api.put('/auth/change-password', payload);
+    return response.data;
+  },
+
+  forgotPassword: async (email) => {
+    const response = await api.post('/auth/forgot-password', { email });
+    return response.data;
+  },
+
+  resetPassword: async (payload) => {
+    const response = await api.post('/auth/reset-password', payload);
+    return response.data;
+  },
+
   uploadSignature: async (formData) => {
     const response = await api.put('/auth/signature', formData, {
       headers: {

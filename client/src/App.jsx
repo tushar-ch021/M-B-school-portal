@@ -19,6 +19,7 @@ const RemovedStudents = lazy(() => import('./pages/RemovedStudents'));
 const StudentAttendance = lazy(() => import('./pages/StudentAttendance'));
 const StaffAttendance = lazy(() => import('./pages/StaffAttendance'));
 const Certificates = lazy(() => import('./pages/Certificates'));
+const AccountSettings = lazy(() => import('./pages/AccountSettings'));
 
 const App = () => {
   return (
@@ -71,6 +72,7 @@ const App = () => {
               <Route path="id-cards" element={<IDCards />} />
               <Route path="tc" element={<TransferCertificates />} />
               <Route path="fees" element={<FeeManagement />} />
+              <Route path="settings" element={<AccountSettings />} />
             </Route>
 
             {/* Default Route redirect */}

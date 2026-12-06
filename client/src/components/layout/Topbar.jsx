@@ -2,12 +2,13 @@ import React from 'react';
 import { Menu, User, Calendar } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBranding } from '../../utils/brandingConfig';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 const Topbar = ({ toggleSidebar }) => {
   const { admin } = useAuth();
   const { branding } = useBranding();
   const location = useLocation();
+  const navigate = useNavigate();
 
   // Dynamically compute the page title header from pathname
   const getPageTitle = () => {
@@ -19,6 +20,7 @@ const Topbar = ({ toggleSidebar }) => {
     if (path === '/id-cards') return 'ID Cards Center';
     if (path === '/tc') return 'Transfer Certificates Portal';
     if (path === '/fees') return `${branding.schoolName} Monthly Fee Management`;
+    if (path === '/settings') return 'Account & Security Settings';
     return branding.schoolName;
   };
 
@@ -55,17 +57,22 @@ const Topbar = ({ toggleSidebar }) => {
         </div>
 
         {/* Admin profile quick badge */}
-        <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => navigate('/settings')}
+          title="Account & Password Settings"
+          className="flex items-center gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-gray-50"
+        >
           <div className="text-right hidden sm:block">
             <p className="text-xs font-semibold text-gray-950">{admin?.name}</p>
-            <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wider">
-              Authorized Administrator
+            <p className="text-[10px] font-medium text-gray-400">
+              {admin?.email || 'Authorized Administrator'}
             </p>
           </div>
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-50 text-navy-900 border border-navy-100 shadow-xs">
             <User className="h-4.5 w-4.5 text-navy-900" />
           </div>
-        </div>
+        </button>
       </div>
     </header>
   );

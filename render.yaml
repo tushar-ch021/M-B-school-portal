@@ -49,9 +49,13 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_EMAIL
-        sync: false
+        sync: false # Optional initial seed / one-time migration from admin@mbps.com
       - key: ADMIN_PASSWORD
-        sync: false
+        sync: false # Optional initial seed only (never overwrites DB password)
+      - key: SMTP_USER
+        sync: false # Gmail address used to send Forgot-Password OTP emails
+      - key: SMTP_PASS
+        sync: false # 16-character Google App Password for SMTP_USER
       - key: SCHOOL_CODE
         sync: false
       - key: CLIENT_URL

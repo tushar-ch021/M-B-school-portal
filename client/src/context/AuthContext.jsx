@@ -67,9 +67,9 @@ export const AuthProvider = ({ children }) => {
     setAdmin(null);
   };
 
-  const updateSignature = (signatureUrl) => {
+  const updateAdminProfile = (profileUpdates) => {
     setAdmin((prev) => {
-      const updated = prev ? { ...prev, signatureUrl } : null;
+      const updated = prev ? { ...prev, ...profileUpdates } : profileUpdates;
       if (updated) {
         try {
           localStorage.setItem('bris_admin_user', JSON.stringify(updated));
@@ -81,8 +81,12 @@ export const AuthProvider = ({ children }) => {
     });
   };
 
+  const updateSignature = (signatureUrl) => {
+    updateAdminProfile({ signatureUrl });
+  };
+
   return (
-    <AuthContext.Provider value={{ admin, loading, login, logout, updateSignature, isAuthenticated: !!admin }}>
+    <AuthContext.Provider value={{ admin, loading, login, logout, updateSignature, updateAdminProfile, isAuthenticated: !!admin }}>
       {children}
     </AuthContext.Provider>
   );

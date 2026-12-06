@@ -1,8 +1,23 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const Admin = require('../models/Admin');
 const asyncHandler = require('../utils/asyncHandler');
 const cloudinary = require('../config/cloudinary');
+const { isMailerConfigured, sendPasswordResetOtp } = require('../utils/mailer');
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_OTP_ATTEMPTS = 5;
+
+const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
+
+const escapeHtml = (str = '') =>
+  String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 /**
  * Generates JWT token for the authenticated admin
@@ -48,8 +63,253 @@ const loginAdmin = asyncHandler(async (req, res) => {
     _id: admin._id,
     name: admin.name,
     email: admin.email,
+    role: admin.role,
     signatureUrl: admin.signatureUrl || '',
     token: generateToken(admin._id)
+  });
+});
+
+// @desc    Update Admin Account Details (Name / Login Email)
+// @route   PUT /api/auth/update-account
+// @access  Private
+const updateAccount = asyncHandler(async (req, res) => {
+  const { name, email, currentPassword } = req.body;
+
+  const admin = await Admin.findById(req.admin._id);
+  if (!admin) {
+    res.status(404);
+    throw new Error('Admin not found');
+  }
+
+  const trimmedName = typeof name === 'string' ? name.trim() : '';
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+
+  if (!trimmedName && !cleanEmail) {
+    res.status(400);
+    throw new Error('Please provide a name or email to update');
+  }
+
+  if (cleanEmail && cleanEmail !== admin.email.toLowerCase()) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400);
+      throw new Error('Please enter a valid email address');
+    }
+
+    if (!currentPassword || !currentPassword.trim()) {
+      res.status(400);
+      throw new Error('Current password is required to change your login email');
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword.trim(), admin.password);
+    if (!isMatch) {
+      res.status(401);
+      throw new Error('Current password is incorrect');
+    }
+
+    const existing = await Admin.findOne({ email: cleanEmail, _id: { $ne: admin._id } });
+    if (existing) {
+      res.status(400);
+      throw new Error('Another account is already using this email address');
+    }
+
+    admin.email = cleanEmail;
+    admin.resetOtpHash = null;
+    admin.resetOtpExpires = null;
+    admin.resetOtpAttempts = 0;
+  }
+
+  if (trimmedName) {
+    admin.name = trimmedName;
+  }
+
+  await admin.save();
+
+  res.status(200).json({
+    message: 'Account details updated successfully',
+    admin: {
+      _id: admin._id,
+      name: admin.name,
+      email: admin.email,
+      role: admin.role,
+      signatureUrl: admin.signatureUrl || ''
+    }
+  });
+});
+
+// @desc    Change Admin Password (while logged in)
+// @route   PUT /api/auth/change-password
+// @access  Private
+const changePassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    res.status(400);
+    throw new Error('Please provide your current password and new password');
+  }
+
+  const trimmedNew = newPassword.trim();
+  if (trimmedNew.length < 6) {
+    res.status(400);
+    throw new Error('New password must be at least 6 characters long');
+  }
+
+  const admin = await Admin.findById(req.admin._id);
+  if (!admin) {
+    res.status(404);
+    throw new Error('Admin not found');
+  }
+
+  const isMatch = await bcrypt.compare(currentPassword.trim(), admin.password);
+  if (!isMatch) {
+    res.status(401);
+    throw new Error('Current password is incorrect');
+  }
+
+  admin.password = await bcrypt.hash(trimmedNew, 12);
+  admin.resetOtpHash = null;
+  admin.resetOtpExpires = null;
+  admin.resetOtpAttempts = 0;
+  await admin.save();
+
+  res.status(200).json({
+    message: 'Password changed successfully'
+  });
+});
+
+// @desc    Request Password Reset OTP via Gmail
+// @route   POST /api/auth/forgot-password
+// @access  Public
+const forgotPassword = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+
+  if (!email || !email.trim()) {
+    res.status(400);
+    throw new Error('Please enter your admin Gmail address');
+  }
+
+  if (!isMailerConfigured()) {
+    res.status(503);
+    throw new Error(
+      'Gmail OTP service is not configured on the server yet. Set SMTP_USER and SMTP_PASS (Gmail App Password) in environment variables, or change your password from Account Settings after signing in.'
+    );
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const admin = await Admin.findOne({ email: cleanEmail, role: 'Super Admin' })
+    .select('+resetOtpHash +resetOtpExpires +resetOtpAttempts');
+
+  // Always return a neutral success message to prevent email enumeration
+  if (!admin) {
+    return res.status(200).json({
+      message: 'If an administrator account matches that email, a 6-digit OTP has been sent to your Gmail.'
+    });
+  }
+
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  admin.resetOtpHash = hashOtp(otp);
+  admin.resetOtpExpires = new Date(Date.now() + OTP_EXPIRY_MS);
+  admin.resetOtpAttempts = 0;
+  await admin.save();
+
+  try {
+    await sendPasswordResetOtp({
+      to: admin.email,
+      otp,
+      adminName: escapeHtml(admin.name || 'Administrator'),
+      schoolName: escapeHtml(process.env.SCHOOL_NAME || 'M.B. Public School')
+    });
+  } catch (mailError) {
+    console.error('Failed to send password reset OTP email:', mailError);
+    admin.resetOtpHash = null;
+    admin.resetOtpExpires = null;
+    admin.resetOtpAttempts = 0;
+    await admin.save();
+
+    res.status(500);
+    throw new Error('Failed to send OTP email. Please verify the server Gmail SMTP configuration.');
+  }
+
+  res.status(200).json({
+    message: 'If an administrator account matches that email, a 6-digit OTP has been sent to your Gmail.'
+  });
+});
+
+// @desc    Verify Gmail OTP and Reset Password
+// @route   POST /api/auth/reset-password
+// @access  Public
+const resetPassword = asyncHandler(async (req, res) => {
+  const { email, otp, newPassword } = req.body;
+
+  if (!email || !otp || !newPassword) {
+    res.status(400);
+    throw new Error('Please provide email, 6-digit OTP, and a new password');
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanOtp = String(otp).trim();
+  const trimmedNew = newPassword.trim();
+
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    res.status(400);
+    throw new Error('OTP must be a valid 6-digit code');
+  }
+
+  if (trimmedNew.length < 6) {
+    res.status(400);
+    throw new Error('New password must be at least 6 characters long');
+  }
+
+  const admin = await Admin.findOne({ email: cleanEmail, role: 'Super Admin' })
+    .select('+resetOtpHash +resetOtpExpires +resetOtpAttempts');
+
+  if (!admin || !admin.resetOtpHash || !admin.resetOtpExpires) {
+    res.status(400);
+    throw new Error('Invalid or expired OTP');
+  }
+
+  if (admin.resetOtpExpires.getTime() < Date.now()) {
+    admin.resetOtpHash = null;
+    admin.resetOtpExpires = null;
+    admin.resetOtpAttempts = 0;
+    await admin.save();
+    res.status(400);
+    throw new Error('OTP has expired. Please request a new one.');
+  }
+
+  if (admin.resetOtpAttempts >= MAX_OTP_ATTEMPTS) {
+    admin.resetOtpHash = null;
+    admin.resetOtpExpires = null;
+    admin.resetOtpAttempts = 0;
+    await admin.save();
+    res.status(429);
+    throw new Error('Too many invalid OTP attempts. Please request a new OTP.');
+  }
+
+  const incomingHash = Buffer.from(hashOtp(cleanOtp), 'hex');
+  const storedHash = Buffer.from(admin.resetOtpHash, 'hex');
+  const isOtpValid =
+    incomingHash.length === storedHash.length &&
+    crypto.timingSafeEqual(incomingHash, storedHash);
+
+  if (!isOtpValid) {
+    admin.resetOtpAttempts += 1;
+    if (admin.resetOtpAttempts >= MAX_OTP_ATTEMPTS) {
+      admin.resetOtpHash = null;
+      admin.resetOtpExpires = null;
+    }
+    await admin.save();
+    res.status(400);
+    throw new Error('Invalid or expired OTP');
+  }
+
+  admin.password = await bcrypt.hash(trimmedNew, 12);
+  admin.resetOtpHash = null;
+  admin.resetOtpExpires = null;
+  admin.resetOtpAttempts = 0;
+  await admin.save();
+
+  res.status(200).json({
+    message: 'Password reset successful! You can now sign in with your new password.'
   });
 });
 
@@ -140,6 +400,10 @@ const deleteSignature = asyncHandler(async (req, res) => {
 module.exports = {
   loginAdmin,
   getAdminProfile,
+  updateAccount,
+  changePassword,
+  forgotPassword,
+  resetPassword,
   uploadSignature,
   deleteSignature
 };

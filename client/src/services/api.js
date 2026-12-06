@@ -26,8 +26,12 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
-      const isLoginRequest = error.config && error.config.url && error.config.url.includes('/auth/login');
-      if (!isLoginRequest) {
+      const url = error.config?.url || '';
+      const isCredentialCheck =
+        url.includes('/auth/login') ||
+        url.includes('/auth/change-password') ||
+        url.includes('/auth/update-account');
+      if (!isCredentialCheck) {
         localStorage.removeItem('bris_admin_token');
         if (!window.location.pathname.includes('/login')) {
           window.location.href = '/login?expired=true';

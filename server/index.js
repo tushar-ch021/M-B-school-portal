@@ -19,67 +19,79 @@ const clientBuildPath = fs.existsSync(serverDistPath)
   : serverDistPath;
 
 // Validate critical security environment variables immediately on load
-if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
-  console.error('CRITICAL SECURITY ERROR: ADMIN_EMAIL and ADMIN_PASSWORD must be configured in environment variables.');
-  process.exit(1);
-}
-
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   console.error('CRITICAL SECURITY ERROR: JWT_SECRET must be configured and contain at least 32 characters.');
   process.exit(1);
 }
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Connect to MongoDB Database
-connectDB().then(() => {
+connectDB().then(async () => {
   // Start automated promotion scheduler
   const { startPromotionScheduler } = require('./utils/promotionScheduler');
   startPromotionScheduler();
 
-  // Seed first admin if database is empty
+  // One-time Super Admin seeding & legacy email migration (never overwrites DB password)
   const Admin = require('./models/Admin');
   const bcrypt = require('bcryptjs');
-  
-  Admin.find()
-    .then(async (admins) => {
-      const targetEmail = (process.env.ADMIN_EMAIL || 'admin@mbps.com').toLowerCase().trim();
-      const targetPassword = (process.env.ADMIN_PASSWORD || 'admin123').trim();
-      const hashedPassword = await bcrypt.hash(targetPassword, 12);
 
-      if (admins.length === 0) {
-        console.log('No administrator found. Seeding admin account...');
-        await Admin.create({
-          name: 'School Administrator',
-          email: targetEmail,
-          password: hashedPassword,
-          role: 'Super Admin'
-        });
-        console.log(`Admin account created with email: ${targetEmail}`);
-      } else {
-        let targetAdmin = admins.find(a => a.email.toLowerCase().trim() === targetEmail);
-        if (!targetAdmin) {
-          console.log(`Primary admin email ${targetEmail} not found. Creating dedicated primary admin account...`);
+  try {
+    const envEmail = process.env.ADMIN_EMAIL ? process.env.ADMIN_EMAIL.toLowerCase().trim() : '';
+    const envPassword = process.env.ADMIN_PASSWORD ? process.env.ADMIN_PASSWORD.trim() : '';
+
+    let superAdmin = await Admin.findOne({ role: 'Super Admin' });
+
+    // Handle legacy default account if it exists without Super Admin role
+    if (!superAdmin) {
+      superAdmin = await Admin.findOne({ email: 'admin@mbps.com' });
+      if (superAdmin && superAdmin.role !== 'Super Admin') {
+        superAdmin.role = 'Super Admin';
+        await superAdmin.save();
+      }
+    }
+
+    if (!superAdmin) {
+      if (envEmail) {
+        const existingByEnvEmail = await Admin.findOne({ email: envEmail });
+        if (existingByEnvEmail) {
+          existingByEnvEmail.role = 'Super Admin';
+          await existingByEnvEmail.save();
+          console.log(`Promoted existing account ${envEmail} to Super Admin.`);
+        } else if (envPassword) {
+          const hashedPassword = await bcrypt.hash(envPassword, 12);
           await Admin.create({
             name: 'School Administrator',
-            email: targetEmail,
+            email: envEmail,
             password: hashedPassword,
             role: 'Super Admin'
           });
-          console.log(`Primary admin account created with email ${targetEmail}.`);
+          console.log(`Initial Super Admin account seeded with email: ${envEmail}`);
         } else {
-          const isMatch = await bcrypt.compare(targetPassword, targetAdmin.password);
-          if (!isMatch) {
-            targetAdmin.password = hashedPassword;
-            await targetAdmin.save();
-            console.log(`Admin password synced with ADMIN_PASSWORD for ${targetEmail}.`);
-          }
+          console.warn('No Super Admin found in database and ADMIN_PASSWORD is not set for initial seeding.');
         }
+      } else {
+        console.warn('No Super Admin found in database and ADMIN_EMAIL is not set for initial seeding.');
       }
-    })
-    .catch((err) => {
-      console.error('Failed to query or seed Administrator data:', err);
-    });
+    } else if (
+      superAdmin.email.toLowerCase().trim() === 'admin@mbps.com' &&
+      envEmail &&
+      envEmail !== 'admin@mbps.com'
+    ) {
+      // One-time migration from hardcoded default admin@mbps.com to configured Gmail
+      const conflict = await Admin.findOne({ email: envEmail, _id: { $ne: superAdmin._id } });
+      if (!conflict) {
+        superAdmin.email = envEmail;
+        await superAdmin.save();
+        console.log(`Migrated Super Admin email from admin@mbps.com to ${envEmail} (existing password preserved).`);
+      } else {
+        console.warn(`Cannot migrate admin@mbps.com to ${envEmail}: another account already uses that email.`);
+      }
+    }
+  } catch (err) {
+    console.error('Failed to initialize or migrate Super Admin data:', err);
+  }
 }).catch((err) => {
   console.error('Failed to connect to MongoDB database:', err);
   process.exit(1);

@@ -23,8 +23,8 @@ To ensure concurrent requests do not cause duplicate document serials, receipt I
 *   **Fee Receipt format:** `RCPT-{YEAR}-{seq padded to 4 digits}`.
 *   **Transfer Certificate format:** `TC-{YEAR}-{seq padded to 4 digits}`.
 
-### 3. Secure Admin Seeding
-For security compliance, the portal **does not** expose public user signup endpoints. Admin logins are handled strictly using seeded accounts. The system will look for `ADMIN_EMAIL` and `ADMIN_PASSWORD` inside the server configuration on startup. If these credentials are not set, the server will crash on initialization rather than loading insecure default settings.
+### 3. Database-Backed Admin Auth & Gmail Recovery
+For security compliance, the portal **does not** expose public user signup endpoints. On first startup (when no `Super Admin` exists in MongoDB), the server seeds an initial `Super Admin` using `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Once seeded, the admin's Gmail and password are stored in MongoDB and can be updated anytime from **Account Settings** or via **Forgot Password (Gmail OTP)**—startup will never overwrite a changed password.
 
 ---
 
@@ -64,6 +64,8 @@ CLOUDINARY_API_SECRET=your_api_secret
 
 ADMIN_EMAIL=
 ADMIN_PASSWORD=
+SMTP_USER=
+SMTP_PASS=
 
 SCHOOL_NAME=
 SCHOOL_CODE=

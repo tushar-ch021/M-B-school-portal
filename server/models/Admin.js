@@ -13,7 +13,7 @@ const adminSchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
       match: [
-        /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/,
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
         'Please enter a valid email address'
       ]
     },
@@ -21,6 +21,21 @@ const adminSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Please enter a password'],
       minlength: 6
+    },
+    resetOtpHash: {
+      type: String,
+      default: null,
+      select: false
+    },
+    resetOtpExpires: {
+      type: Date,
+      default: null,
+      select: false
+    },
+    resetOtpAttempts: {
+      type: Number,
+      default: 0,
+      select: false
     },
     signatureUrl: {
       type: String,
