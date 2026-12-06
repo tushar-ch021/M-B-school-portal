@@ -227,7 +227,12 @@ const forgotPassword = asyncHandler(async (req, res) => {
     if (mailError?.code === 'EAUTH') {
       throw new Error('Gmail SMTP authentication failed. Check that SMTP_USER is your full Gmail address and SMTP_PASS is a valid Google App Password.');
     }
-    throw new Error('Failed to send OTP email. Please verify the server Gmail SMTP configuration.');
+    if (['ETIMEDOUT', 'ECONNECTION', 'ESOCKET', 'ENETUNREACH', 'ECONNREFUSED'].includes(mailError?.code)) {
+      throw new Error(
+        'Outbound SMTP ports (465/587) are blocked on this hosting tier (Render Free Tier blocks SMTP). Set EMAIL_WEBHOOK_URL, BREVO_API_KEY, or RESEND_API_KEY in Render Environment Variables to send OTPs over HTTPS.'
+      );
+    }
+    throw new Error(`Failed to send OTP email: ${mailError?.message || 'Please verify email configuration.'}`);
   }
 
   res.status(200).json({

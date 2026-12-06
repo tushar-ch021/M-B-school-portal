@@ -8,12 +8,115 @@ const getSmtpCredentials = () => {
   return { user, pass };
 };
 
-const isMailerConfigured = () => {
+const getEmailProvider = () => {
+  if (process.env.EMAIL_WEBHOOK_URL && process.env.EMAIL_WEBHOOK_URL.trim()) {
+    return 'webhook';
+  }
+  if (process.env.BREVO_API_KEY && process.env.BREVO_API_KEY.trim()) {
+    return 'brevo';
+  }
+  if (process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim()) {
+    return 'resend';
+  }
   const { user, pass } = getSmtpCredentials();
-  return Boolean(user && user.includes('@') && pass);
+  if (user && user.includes('@') && pass) {
+    return 'smtp';
+  }
+  return null;
 };
 
-const createTransporter = () => {
+const isMailerConfigured = () => Boolean(getEmailProvider());
+
+const sendViaWebhook = async ({ to, subject, text, html }) => {
+  const webhookUrl = process.env.EMAIL_WEBHOOK_URL.trim();
+  const response = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      to,
+      subject,
+      text,
+      html,
+      secret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim()
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
+
+  const bodyText = await response.text();
+  if (!response.ok) {
+    throw new Error(`Email webhook failed (${response.status}): ${bodyText.slice(0, 200)}`);
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    throw new Error(
+      'Email webhook returned a non-JSON response. Ensure your Google Apps Script is deployed as a Web App with "Who has access: Anyone" and the URL ends with /exec.'
+    );
+  }
+
+  if (parsed && parsed.ok === false) {
+    throw new Error(parsed.error || 'Email webhook rejected the request');
+  }
+};
+
+const sendViaBrevo = async ({ to, subject, text, html, schoolName }) => {
+  const apiKey = process.env.BREVO_API_KEY.trim();
+  const senderEmail = (process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || '').trim();
+  if (!senderEmail || !senderEmail.includes('@')) {
+    throw new Error('BREVO_SENDER_EMAIL (or SMTP_USER) must be set to a verified Gmail/sender address.');
+  }
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'api-key': apiKey
+    },
+    body: JSON.stringify({
+      sender: { name: schoolName, email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+      textContent: text
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Brevo API error (${response.status}): ${errText.slice(0, 200)}`);
+  }
+};
+
+const sendViaResend = async ({ to, subject, text, html, schoolName }) => {
+  const apiKey = process.env.RESEND_API_KEY.trim();
+  const from = (process.env.RESEND_FROM || `${schoolName} <onboarding@resend.dev>`).trim();
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject,
+      html,
+      text
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Resend API error (${response.status}): ${errText.slice(0, 200)}`);
+  }
+};
+
+const sendViaSmtp = async ({ to, subject, text, html, schoolName }) => {
   const { user, pass } = getSmtpCredentials();
   if (!user || !pass) {
     throw new Error('Gmail SMTP credentials (SMTP_USER and SMTP_PASS) are not configured.');
@@ -22,7 +125,7 @@ const createTransporter = () => {
     throw new Error('SMTP_USER must be your full Gmail address (e.g. yourname@gmail.com), not the app password label.');
   }
 
-  return nodemailer.createTransport({
+  const transporter = nodemailer.createTransport({
     host: 'smtp.gmail.com',
     port: 465,
     secure: true,
@@ -31,15 +134,26 @@ const createTransporter = () => {
     greetingTimeout: 10000,
     socketTimeout: 15000
   });
+
+  const fromAddress = (process.env.SMTP_FROM || `"${schoolName}" <${user}>`).trim();
+  await transporter.sendMail({
+    from: fromAddress,
+    to,
+    subject,
+    text,
+    html
+  });
 };
 
 /**
  * Sends a 6-digit password reset OTP to the admin's Gmail address.
+ * Supports HTTPS providers (Webhook / Brevo / Resend) for Render Free Tier and Gmail SMTP fallback.
  */
 const sendPasswordResetOtp = async ({ to, otp, adminName = 'Administrator', schoolName = 'School Admin Portal' }) => {
-  const { user } = getSmtpCredentials();
-  const transporter = createTransporter();
-  const fromAddress = (process.env.SMTP_FROM || `"${schoolName}" <${user}>`).trim();
+  const provider = getEmailProvider();
+  if (!provider) {
+    throw new Error('No email provider configured on the server.');
+  }
 
   const subject = `${schoolName} - Password Reset OTP`;
   const text = [
@@ -73,16 +187,19 @@ const sendPasswordResetOtp = async ({ to, otp, adminName = 'Administrator', scho
     </div>
   `;
 
-  await transporter.sendMail({
-    from: fromAddress,
-    to,
-    subject,
-    text,
-    html
-  });
+  if (provider === 'webhook') {
+    await sendViaWebhook({ to, subject, text, html });
+  } else if (provider === 'brevo') {
+    await sendViaBrevo({ to, subject, text, html, schoolName });
+  } else if (provider === 'resend') {
+    await sendViaResend({ to, subject, text, html, schoolName });
+  } else {
+    await sendViaSmtp({ to, subject, text, html, schoolName });
+  }
 };
 
 module.exports = {
+  getEmailProvider,
   isMailerConfigured,
   sendPasswordResetOtp
 };

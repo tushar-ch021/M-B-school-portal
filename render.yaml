@@ -53,9 +53,17 @@ services:
       - key: ADMIN_PASSWORD
         sync: false # Optional initial seed only (never overwrites DB password)
       - key: SMTP_USER
-        sync: false # Gmail address used to send Forgot-Password OTP emails
+        sync: false # Gmail address for SMTP (paid Render/local; free Render blocks SMTP ports)
       - key: SMTP_PASS
         sync: false # 16-character Google App Password for SMTP_USER
+      - key: EMAIL_WEBHOOK_URL
+        sync: false # HTTPS email relay (e.g. Google Apps Script Web App) for Render Free Tier
+      - key: EMAIL_WEBHOOK_SECRET
+        sync: false # Optional shared secret sent in webhook payload
+      - key: BREVO_API_KEY
+        sync: false # Optional Brevo HTTPS email API key (alternative to webhook)
+      - key: RESEND_API_KEY
+        sync: false # Optional Resend HTTPS email API key (alternative to webhook)
       - key: SCHOOL_CODE
         sync: false
       - key: CLIENT_URL
