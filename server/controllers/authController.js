@@ -190,7 +190,7 @@ const forgotPassword = asyncHandler(async (req, res) => {
   if (!isMailerConfigured()) {
     res.status(503);
     throw new Error(
-      'Gmail OTP service is not configured on the server yet. Set SMTP_USER and SMTP_PASS (Gmail App Password) in environment variables, or change your password from Account Settings after signing in.'
+      'Gmail OTP service is not properly configured on the server. Set SMTP_USER to your full Gmail address (e.g. yourname@gmail.com) and SMTP_PASS to your 16-character Google App Password.'
     );
   }
 
@@ -198,11 +198,9 @@ const forgotPassword = asyncHandler(async (req, res) => {
   const admin = await Admin.findOne({ email: cleanEmail, role: 'Super Admin' })
     .select('+resetOtpHash +resetOtpExpires +resetOtpAttempts');
 
-  // Always return a neutral success message to prevent email enumeration
   if (!admin) {
-    return res.status(200).json({
-      message: 'If an administrator account matches that email, a 6-digit OTP has been sent to your Gmail.'
-    });
+    res.status(404);
+    throw new Error('No administrator account found with this email address.');
   }
 
   const otp = crypto.randomInt(100000, 1000000).toString();
@@ -226,11 +224,14 @@ const forgotPassword = asyncHandler(async (req, res) => {
     await admin.save();
 
     res.status(500);
+    if (mailError?.code === 'EAUTH') {
+      throw new Error('Gmail SMTP authentication failed. Check that SMTP_USER is your full Gmail address and SMTP_PASS is a valid Google App Password.');
+    }
     throw new Error('Failed to send OTP email. Please verify the server Gmail SMTP configuration.');
   }
 
   res.status(200).json({
-    message: 'If an administrator account matches that email, a 6-digit OTP has been sent to your Gmail.'
+    message: `A 6-digit OTP has been sent to ${admin.email}. Please check your inbox and spam folder.`
   });
 });
 

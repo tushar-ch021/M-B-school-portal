@@ -10,7 +10,7 @@ const getSmtpCredentials = () => {
 
 const isMailerConfigured = () => {
   const { user, pass } = getSmtpCredentials();
-  return Boolean(user && pass);
+  return Boolean(user && user.includes('@') && pass);
 };
 
 const createTransporter = () => {
@@ -18,10 +18,18 @@ const createTransporter = () => {
   if (!user || !pass) {
     throw new Error('Gmail SMTP credentials (SMTP_USER and SMTP_PASS) are not configured.');
   }
+  if (!user.includes('@')) {
+    throw new Error('SMTP_USER must be your full Gmail address (e.g. yourname@gmail.com), not the app password label.');
+  }
 
   return nodemailer.createTransport({
-    service: 'gmail',
-    auth: { user, pass }
+    host: 'smtp.gmail.com',
+    port: 465,
+    secure: true,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
   });
 };
 
