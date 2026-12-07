@@ -3,11 +3,22 @@ const multer = require('multer');
 // Configure in-memory storage to get buffer access for Cloudinary utility
 const storage = multer.memoryStorage();
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif'
+]);
+
 const fileFilter = (req, file, cb) => {
-  if (file.mimetype.startsWith('image/')) {
+  const mime = typeof file.mimetype === 'string' ? file.mimetype.toLowerCase().trim() : '';
+  if (ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Only images are allowed.'), false);
+    const err = new Error('Invalid file type. Only JPEG, PNG, WebP, or GIF images are allowed.');
+    err.statusCode = 400;
+    cb(err, false);
   }
 };
 

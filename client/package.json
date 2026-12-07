@@ -10,19 +10,19 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.9.0",
+    "@hookform/resolvers": "^5.9.2",
     "axios": "^1.7.2",
     "clsx": "^2.1.1",
     "html2canvas": "^1.4.1",
-    "jspdf": "^2.5.1",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.400.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-hook-form": "^7.52.1",
+    "react-hook-form": "^7.93.0",
     "react-hot-toast": "^2.4.1",
-    "react-router-dom": "^6.24.0",
+    "react-router-dom": "^7.18.7",
     "react-webcam": "^7.2.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",

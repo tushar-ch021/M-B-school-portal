@@ -60,7 +60,7 @@ const getTCRecords = asyncHandler(async (req, res) => {
   const { search } = req.query;
   const query = { tcIssued: true };
 
-  if (search && search.trim()) {
+  if (typeof search === 'string' && search.trim()) {
     const safeSearch = escapeRegex(search.trim());
     const searchRegex = new RegExp(safeSearch, 'i');
     query.$or = [

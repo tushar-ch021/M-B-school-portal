@@ -1,7 +1,44 @@
 const Student = require('../models/Student');
+const Counter = require('../models/Counter');
+
+const PROMOTION_LOCK_ID = 'promotion_scheduler_lock';
+const PROMOTION_LOCK_LEASE_MS = 2 * 60 * 1000;
+
+const acquirePromotionLock = async () => {
+  const now = Date.now();
+  const leaseUntil = now + PROMOTION_LOCK_LEASE_MS;
+  try {
+    const existing = await Counter.findOneAndUpdate(
+      { _id: PROMOTION_LOCK_ID, seq: { $lt: now } },
+      { $set: { seq: leaseUntil } },
+      { new: true }
+    );
+    if (existing) return true;
+
+    const anyDoc = await Counter.findById(PROMOTION_LOCK_ID).lean();
+    if (!anyDoc) {
+      await Counter.create({ _id: PROMOTION_LOCK_ID, seq: leaseUntil });
+      return true;
+    }
+    return false;
+  } catch (err) {
+    if (err.code === 11000) return false;
+    throw err;
+  }
+};
+
+const releasePromotionLock = async () => {
+  await Counter.findByIdAndUpdate(PROMOTION_LOCK_ID, { $set: { seq: 0 } }).catch(() => {});
+};
 
 const runPromotionIfApplicable = async () => {
+  let lockAcquired = false;
   try {
+    lockAcquired = await acquirePromotionLock();
+    if (!lockAcquired) {
+      return;
+    }
+
     const today = new Date();
     const currentMonth = today.getMonth() + 1; // 1-indexed (Jan=1, Dec=12)
     const currentYear = today.getFullYear();
@@ -74,6 +111,10 @@ const runPromotionIfApplicable = async () => {
     console.log(`[Promotion Scheduler] Successfully processed promotions. Promoted: ${promotedCount}, Failed/Detained (Reattempts): ${failedCount}, Graduated: ${graduatedCount}`);
   } catch (err) {
     console.error('[Promotion Scheduler] Error running promotions:', err);
+  } finally {
+    if (lockAcquired) {
+      await releasePromotionLock();
+    }
   }
 };
 

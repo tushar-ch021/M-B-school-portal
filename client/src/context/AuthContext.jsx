@@ -32,7 +32,7 @@ export const AuthProvider = ({ children }) => {
           console.error('Session initialization failed:', error);
           // Only clear session if server explicitly returns a 401 Unauthorized
           if (error.response && error.response.status === 401) {
-            authService.logout();
+            authService.logout(false);
             localStorage.removeItem('bris_admin_user');
             setAdmin(null);
           }

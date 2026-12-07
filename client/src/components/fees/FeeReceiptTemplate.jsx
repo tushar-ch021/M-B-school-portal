@@ -27,7 +27,7 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
       );
 
   const getItemizedFeeItems = () => {
-    if (payment.feeItems && payment.feeItems.length > 1) {
+    if (payment.feeItems && payment.feeItems.length > 0) {
       return payment.feeItems;
     }
 
@@ -82,7 +82,22 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
         });
       }
 
-      if (otherVal > 0) {
+      if (Array.isArray(payment.otherFees) && payment.otherFees.length > 0) {
+        let remOtherR = othR;
+        payment.otherFees.forEach((ofItem) => {
+          const itemAmt = Number(ofItem.amount) || 0;
+          if (itemAmt <= 0) return;
+          const itemRec = Math.min(remOtherR, itemAmt);
+          remOtherR = Math.max(0, remOtherR - itemRec);
+          list.push({
+            particular: `${ofItem.category}${monthTag}`,
+            dueDate: dateVal,
+            dues: itemAmt,
+            received: itemRec,
+            balance: Math.max(0, itemAmt - itemRec)
+          });
+        });
+      } else if (otherVal > 0) {
         list.push({
           particular: `${payment.otherFeeType || 'Other Fee'}${monthTag}`,
           dueDate: dateVal,
@@ -313,7 +328,7 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
                 <td className="border border-gray-400 px-2 py-1">{payment.bankDetails?.chequeNo || 'N/A'}</td>
                 <td className="border border-gray-400 px-2 py-1">{payment.bankDetails?.chequeDate ? formatDate(payment.bankDetails.chequeDate) : 'N/A'}</td>
                 <td className="border border-gray-400 px-2 py-1">{payment.payableAt || 'N/A'}</td>
-                <td className="border border-gray-400 px-2 py-1 text-right font-bold">{payment.totalReceived.toFixed(2)}</td>
+                <td className="border border-gray-400 px-2 py-1 text-right font-bold">{(payment.totalReceived || 0).toFixed(2)}</td>
               </tr>
             </tbody>
           </table>
@@ -353,9 +368,9 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
 
         {/* 7. Rupees Word acknowledgement */}
         <div className="mt-3 bg-gray-50 border border-gray-300 rounded-sm p-2 font-bold text-navy-900 text-[10px] uppercase tracking-wider italic text-center">
-          WE THANKFULLY ACKNOWLEDGE THE RECEIPT OF (₹{payment.totalReceived.toFixed(2)}) 
+          WE THANKFULLY ACKNOWLEDGE THE RECEIPT OF (₹{(payment.totalReceived || 0).toFixed(2)}) 
           <br />
-          <span className="text-gray-950 font-extrabold">(Rupees {amountInWords(payment.totalReceived)} only)</span>
+          <span className="text-gray-950 font-extrabold">(Rupees {amountInWords(payment.totalReceived || 0)} only)</span>
           {payment.compensationAmount > 0 && (
             <div className="text-[9px] font-semibold text-amber-900 normal-case not-italic mt-0.5">
               * Includes ₹{payment.compensationAmount.toFixed(2)} approved March fee compensation {payment.compensationRemark ? `(Auth: ${payment.compensationRemark})` : ''}

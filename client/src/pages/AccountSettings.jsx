@@ -82,8 +82,8 @@ const AccountSettings = () => {
       return;
     }
 
-    if (newPassword.trim().length < 6) {
-      setPasswordError('New password must be at least 6 characters long.');
+    if (newPassword.trim().length < 8) {
+      setPasswordError('New password must be at least 8 characters long.');
       return;
     }
 
@@ -288,9 +288,9 @@ const AccountSettings = () => {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   required
-                  minLength={6}
+                  minLength={8}
                   className="block w-full rounded-lg border border-gray-300 bg-white py-2.5 pl-10 pr-10 text-sm text-gray-900 outline-hidden focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 8 characters"
                 />
                 <button
                   type="button"
@@ -315,7 +315,7 @@ const AccountSettings = () => {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
-                  minLength={6}
+                  minLength={8}
                   className="block w-full rounded-lg border border-gray-300 bg-white py-2.5 pl-10 pr-10 text-sm text-gray-900 outline-hidden focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
                   placeholder="Re-enter new password"
                 />

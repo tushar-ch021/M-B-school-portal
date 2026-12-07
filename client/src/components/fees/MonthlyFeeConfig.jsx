@@ -36,7 +36,9 @@ const MonthlyFeeConfig = ({ selectedClass, onClassChange, selectedMonth, onMonth
     feeService.getMonthlyFeeConfig({
       className: selectedClass,
       month: selectedMonth,
-      year: selectedYear
+      monthIndex: selectedMonthObj.index,
+      year: selectedYear,
+      academicYear: `${selectedYear}-${Number(selectedYear) + 1}`
     })
       .then((res) => {
         if (res?.isConfigured && res?.monthlyFee) {
@@ -143,15 +145,15 @@ const MonthlyFeeConfig = ({ selectedClass, onClassChange, selectedMonth, onMonth
 
         <div>
           <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-            Year
+            Academic Session
           </label>
           <select
             value={selectedYear}
             onChange={(e) => onYearChange(e.target.value)}
             className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
           >
-            {[2025, 2026, 2027, 2028].map((y) => (
-              <option key={y} value={y}>{y}</option>
+            {[2024, 2025, 2026, 2027, 2028].map((y) => (
+              <option key={y} value={y.toString()}>{y}-{y + 1}</option>
             ))}
           </select>
         </div>

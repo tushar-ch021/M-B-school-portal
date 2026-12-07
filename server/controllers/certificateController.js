@@ -57,8 +57,8 @@ const getCertificates = asyncHandler(async (req, res) => {
   const { category, search } = req.query;
   const query = {};
 
-  if (category) {
-    query.category = category;
+  if (typeof category === 'string' && category.trim()) {
+    query.category = category.trim();
   }
 
   let certificates = await Certificate.find(query)
@@ -66,7 +66,7 @@ const getCertificates = asyncHandler(async (req, res) => {
     .populate('issuedBy', 'name email signatureUrl')
     .sort({ createdAt: -1 });
 
-  if (search && search.trim()) {
+  if (typeof search === 'string' && search.trim()) {
     const s = search.trim().toLowerCase();
     certificates = certificates.filter((cert) => {
       const studentName = cert.student ? `${cert.student.firstName} ${cert.student.lastName}`.toLowerCase() : '';

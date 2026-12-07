@@ -37,6 +37,15 @@ const adminSchema = new mongoose.Schema(
       default: 0,
       select: false
     },
+    resetOtpSentAt: {
+      type: Date,
+      default: null,
+      select: false
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0
+    },
     signatureUrl: {
       type: String,
       default: ''

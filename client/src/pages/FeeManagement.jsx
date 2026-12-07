@@ -17,19 +17,28 @@ import { useBranding } from '../utils/brandingConfig';
 import { IndianRupee, Printer, Download, Calendar, Users, FileText, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const MONTHS = ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March'];
+const CALENDAR_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+const getDefaultSessionStartYear = () => {
+  const now = new Date();
+  return (now.getMonth() < 3 ? now.getFullYear() - 1 : now.getFullYear()).toString();
+};
+
+const getDefaultMonthName = () => CALENDAR_MONTHS[new Date().getMonth()];
+
+const SESSION_YEARS = [2024, 2025, 2026, 2027, 2028];
 
 const FeeManagement = () => {
   const { branding } = useBranding();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const studentIdParam = searchParams.get('studentId');
 
   const [activeTab, setActiveTab] = useState(studentIdParam ? 'monthly_student' : 'monthly_class'); // 'monthly_class' | 'monthly_student' | 'ledger'
 
   const [selectedClass, setSelectedClass] = useState('10th');
-  const [selectedSection, setSelectedSection] = useState('A');
-  const [selectedMonth, setSelectedMonth] = useState('October');
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
+  const [selectedSection, setSelectedSection] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState(getDefaultMonthName);
+  const [selectedYear, setSelectedYear] = useState(getDefaultSessionStartYear);
 
   const [students, setStudents] = useState([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
@@ -78,36 +87,35 @@ const FeeManagement = () => {
   useEffect(() => {
     if (initialSyncing) return;
 
+    let cancelled = false;
     setLoadingStudents(true);
     studentService.getStudents({
       className: search.trim() ? '' : selectedClass,
       section: search.trim() ? '' : selectedSection,
       search,
-      limit: 200
+      limit: 500
     })
       .then((res) => {
+        if (cancelled) return;
         const stList = res?.students || res?.data?.students || [];
         setStudents(stList);
         if (stList.length > 0) {
-          // When searching by name or SR no, auto-sync the Class & Section filter to match the top result
-          if (search.trim()) {
-            if (stList[0].class && stList[0].class !== selectedClass) {
-              setSelectedClass(stList[0].class);
-            }
-            if (stList[0].section !== undefined && stList[0].section !== selectedSection) {
-              setSelectedSection(stList[0].section || '');
-            }
-          }
-          const exists = stList.some(st => st._id === monthlyStudentId);
-          if (!exists) {
-            setMonthlyStudentId(stList[0]._id);
-          }
+          setMonthlyStudentId((prevId) => {
+            const exists = stList.some(st => st._id === prevId);
+            return exists ? prevId : stList[0]._id;
+          });
         } else {
           setMonthlyStudentId('');
         }
       })
-      .catch(() => toast.error('Failed to load students'))
-      .finally(() => setLoadingStudents(false));
+      .catch(() => {
+        if (!cancelled) toast.error('Failed to load students');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingStudents(false);
+      });
+
+    return () => { cancelled = true; };
   }, [selectedClass, selectedSection, search, initialSyncing]);
 
   const handleReceiptPrint = () => {
@@ -265,42 +273,47 @@ const FeeManagement = () => {
         </div>
       </div>
 
-      {/* TAB 1: MAIN MONTHLY FEE MANAGEMENT SECTION (SHOWS LOGO IN BG) */}
+      {/* TAB 1: MAIN MONTHLY FEE MANAGEMENT SECTION */}
       {activeTab === 'monthly_class' && (
-        <div className="relative z-10 space-y-6 pt-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-            <div
-              onClick={() => setActiveTab('monthly_student')}
-              className="group cursor-pointer rounded-card border-2 border-gray-200 bg-white/90 backdrop-blur-xs p-6 shadow-flat hover:border-navy-900 hover:shadow-premium transition-all space-y-3"
-            >
-              <div className="h-12 w-12 rounded-xl bg-navy-50 text-navy-900 flex items-center justify-center group-hover:bg-navy-900 group-hover:text-white transition-colors shadow-xs">
-                <Calendar className="h-6 w-6" />
-              </div>
-              <h3 className="text-base font-bold text-navy-900">Student 12-Month Matrix</h3>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                View complete 12-month fee breakdown for individual students, record payments, calculate carry-forward balances, and print instant receipts.
-              </p>
-              <span className="inline-flex items-center text-xs font-bold text-navy-900 group-hover:translate-x-1 transition-transform">
-                Open Matrix &rarr;
-              </span>
-            </div>
+        <div className="relative z-10 space-y-6">
+          <MonthlyFeeConfig
+            selectedClass={selectedClass}
+            onClassChange={setSelectedClass}
+            selectedMonth={selectedMonth}
+            onMonthChange={setSelectedMonth}
+            selectedYear={selectedYear}
+            onYearChange={setSelectedYear}
+            onConfigSaved={() => setRefreshKey((prev) => prev + 1)}
+          />
 
-            <div
-              onClick={() => setActiveTab('ledger')}
-              className="group cursor-pointer rounded-card border-2 border-gray-200 bg-white/90 backdrop-blur-xs p-6 shadow-flat hover:border-navy-900 hover:shadow-premium transition-all space-y-3"
-            >
-              <div className="h-12 w-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center group-hover:bg-emerald-700 group-hover:text-white transition-colors shadow-xs">
-                <FileText className="h-6 w-6" />
-              </div>
-              <h3 className="text-base font-bold text-navy-900">Receipts Ledger</h3>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Search all students across classes, view complete transaction histories, generate itemized payment ledgers, and reprint historical fee receipts.
-              </p>
-              <span className="inline-flex items-center text-xs font-bold text-emerald-800 group-hover:translate-x-1 transition-transform">
-                Open Ledger &rarr;
-              </span>
+          <div className="rounded-card border border-gray-200 bg-white p-4 shadow-flat flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-navy-900">
+              <Users className="h-4 w-4 text-schoolGreen-800" />
+              <span>Class {selectedClass} — {selectedMonth} ({selectedYear}-{Number(selectedYear) + 1}) Status Board</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-bold text-gray-500 uppercase">Section:</label>
+              <select
+                value={selectedSection}
+                onChange={(e) => setSelectedSection(e.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
+              >
+                <option value="">All Sections</option>
+                {['A', 'B', 'C', 'D'].map((sec) => (
+                  <option key={sec} value={sec}>Section {sec}</option>
+                ))}
+              </select>
             </div>
           </div>
+
+          <ClassFeeOverview
+            selectedClass={selectedClass}
+            selectedSection={selectedSection}
+            selectedMonth={selectedMonth}
+            selectedYear={selectedYear}
+            academicYear={`${selectedYear}-${Number(selectedYear) + 1}`}
+            refreshKey={refreshKey}
+          />
         </div>
       )}
 
@@ -316,8 +329,22 @@ const FeeManagement = () => {
                 selectedSection={selectedSection}
                 onSectionChange={setSelectedSection}
               />
-              <div className="w-full sm:w-64">
-                <SearchBar value={search} onChange={setSearch} placeholder="Search student name or SR no..." />
+              <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-gray-500 uppercase">Session:</label>
+                  <select
+                    value={selectedYear}
+                    onChange={(e) => setSelectedYear(e.target.value)}
+                    className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-bold text-navy-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
+                  >
+                    {SESSION_YEARS.map((y) => (
+                      <option key={y} value={y.toString()}>{y}-{y + 1}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="w-full sm:w-64">
+                  <SearchBar value={search} onChange={setSearch} placeholder="Search student name or SR no..." />
+                </div>
               </div>
             </div>
 
@@ -367,7 +394,7 @@ const FeeManagement = () => {
               onClassChange={setSelectedClass}
               selectedSection={selectedSection}
               onSectionChange={setSelectedSection}
-              showAllOption={false}
+              showAllOption={true}
             />
           </div>
 

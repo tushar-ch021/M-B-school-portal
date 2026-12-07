@@ -152,7 +152,7 @@ const feeRecordSchema = new mongoose.Schema(
   }
 );
 
-// Virtual for derived status (Not Set | Due | Partial | Paid)
+// Virtual for derived status (Not Set | Due | Partial | Paid | Carried)
 feeRecordSchema.virtual('status').get(function () {
   if (this.isConfigured === false || this.amountDue === null || this.amountDue === undefined) {
     return 'Not Set';
@@ -161,7 +161,9 @@ feeRecordSchema.virtual('status').get(function () {
   const compensation = Number(this.compensationAmount) || 0;
   const effectivePaid = paid + compensation;
   const due = Number(this.amountDue) || 0;
+  const carriedOut = Number(this.carriedForwardTo?.amount) || 0;
 
+  if (carriedOut > 0 && effectivePaid >= due) return 'Carried';
   if (due === 0) return 'Paid';
   if (effectivePaid === 0) return 'Due';
   if (effectivePaid >= due) return 'Paid';

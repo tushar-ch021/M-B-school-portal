@@ -19,7 +19,7 @@ const protect = asyncHandler(async (req, res, next) => {
   }
 
   try {
-    // Verify token
+    // Verify token signature & expiration
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
     // Fetch admin details and attach to request
@@ -29,10 +29,25 @@ const protect = asyncHandler(async (req, res, next) => {
       throw new Error('Not authorized. Admin user not found.');
     }
 
+    // Enforce RBAC: only Super Admin accounts may access portal endpoints
+    if (req.admin.role !== 'Super Admin') {
+      res.status(403);
+      throw new Error('Forbidden. Super Admin privileges are required.');
+    }
+
+    // Verify tokenVersion so password changes, resets, email updates, and logouts revoke old JWTs
+    const currentVersion = Number(req.admin.tokenVersion) || 0;
+    if (typeof decoded.tv !== 'number' || decoded.tv !== currentVersion) {
+      res.status(401);
+      throw new Error('Session expired or invalidated. Please sign in again.');
+    }
+
     next();
   } catch (error) {
-    res.status(401);
-    throw new Error('Not authorized. Token verification failed.');
+    if (res.statusCode !== 403) {
+      res.status(401);
+    }
+    throw new Error(error.message || 'Not authorized. Token verification failed.');
   }
 });
 

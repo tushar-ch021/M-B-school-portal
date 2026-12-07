@@ -1,7 +1,9 @@
 const cloudinary = require('../config/cloudinary');
+const { validateUploadedImageBuffer } = require('./imageValidator');
 
 /**
  * Uploads a file buffer to Cloudinary with compression, sizing limits, and automatic thumbnail generation.
+ * Validates raster image magic bytes before uploading.
  * @param {Buffer} fileBuffer Buffer content of the file.
  * @param {Object} options Configuration parameters.
  * @param {string} options.folder Cloudinary storage directory path.
@@ -13,6 +15,8 @@ const cloudinary = require('../config/cloudinary');
  * @returns {Promise<{url: string, thumbnailUrl: string|null, publicId: string}>}
  */
 const uploadAndOptimize = (fileBuffer, options = {}) => {
+  validateUploadedImageBuffer(fileBuffer);
+
   const {
     folder = 'br-school',
     maxWidth = 1920,
@@ -26,6 +30,8 @@ const uploadAndOptimize = (fileBuffer, options = {}) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         folder,
+        resource_type: 'image',
+        allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
         transformation: [
           { width: maxWidth, crop: 'limit', quality, fetch_format: 'auto' }
         ]

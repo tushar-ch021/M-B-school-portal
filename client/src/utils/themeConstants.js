@@ -28,5 +28,12 @@ export const FEE_STATUS_THEME = {
     borderClass: 'border-schoolGreen-300',
     dotClass: 'bg-schoolGreen-600',
     colorHex: '#16a34a'
+  },
+  Carried: {
+    label: 'Carried Forward',
+    badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
+    borderClass: 'border-purple-300',
+    dotClass: 'bg-purple-600',
+    colorHex: '#7e22ce'
   }
 };

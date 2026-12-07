@@ -49,21 +49,21 @@ const FeeHistoryTable = ({ payments, loading, onReprint }) => {
       header: 'Dues (₹)',
       key: 'totalDues',
       className: 'text-right font-semibold',
-      render: (p) => <span>{p.totalDues.toFixed(2)}</span>
+      render: (p) => <span>{(p.totalDues || 0).toFixed(2)}</span>
     },
     {
       header: 'Received (₹)',
       key: 'totalReceived',
       className: 'text-right font-bold text-schoolGreen-800',
-      render: (p) => <span>{p.totalReceived.toFixed(2)}</span>
+      render: (p) => <span>{(p.totalReceived || 0).toFixed(2)}</span>
     },
     {
       header: 'Balance (₹)',
       key: 'totalBalance',
       className: 'text-right font-bold text-red-650',
       render: (p) => (
-        <span style={{ color: p.totalBalance > 0 ? '#c62828' : 'inherit' }}>
-          {p.totalBalance.toFixed(2)}
+        <span style={{ color: (p.totalBalance || 0) > 0 ? '#c62828' : 'inherit' }}>
+          {(p.totalBalance || 0).toFixed(2)}
         </span>
       )
     },

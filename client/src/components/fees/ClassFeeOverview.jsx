@@ -2,12 +2,14 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Users, CheckCircle2, AlertCircle, Clock, Search, DollarSign, Wallet, Edit2 } from 'lucide-react';
 import feeService from '../../services/feeService';
 import { FEE_STATUS_THEME } from '../../utils/themeConstants';
+import { computeMonthlyCategoryBreakdown, computePaymentInputValues } from '../../utils/feeBreakdown';
 import LoadingSpinner from '../common/LoadingSpinner';
 import Modal from '../common/Modal';
+import CarryForwardSelector from './CarryForwardSelector';
 import PaymentSuccessReceiptModal from './PaymentSuccessReceiptModal';
 import toast from 'react-hot-toast';
 
-const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selectedYear, refreshKey }) => {
+const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selectedYear, academicYear, refreshKey }) => {
   const isMounted = useRef(true);
 
   useEffect(() => {
@@ -43,6 +45,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
   const [otherFeesInput, setOtherFeesInput] = useState([{ category: 'Exam Fee', amount: '0' }]);
   const [savingFee, setSavingFee] = useState(false);
 
+  const targetAcademicYear = academicYear || `${selectedYear}-${Number(selectedYear) + 1}`;
+
   const fetchClassOverview = useCallback(() => {
     if (!selectedClass || !selectedMonth) return;
 
@@ -51,7 +55,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
       className: selectedClass,
       section: selectedSection,
       month: selectedMonth,
-      year: selectedYear
+      year: selectedYear,
+      academicYear: targetAcademicYear
     })
       .then((res) => {
         if (isMounted.current) setData(res);
@@ -62,7 +67,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
       .finally(() => {
         if (isMounted.current) setLoading(false);
       });
-  }, [selectedClass, selectedSection, selectedMonth, selectedYear]);
+  }, [selectedClass, selectedSection, selectedMonth, selectedYear, targetAcademicYear]);
 
   useEffect(() => {
     fetchClassOverview();
@@ -72,6 +77,9 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
     setEditStudentItem(stItem);
     const st = stItem.student || {};
     const currentTotal = stItem.amountDue || 0;
+    const carriedAmt = stItem.carriedForwardFrom?.amount || 0;
+    const carriedOutAmt = stItem.carriedForwardTo?.amount || 0;
+    const baseTotal = Math.max(0, currentTotal + carriedOutAmt - carriedAmt);
 
     const transport = stItem.transportFee !== undefined && stItem.transportFee !== null && stItem.transportFee >= 0
       ? stItem.transportFee
@@ -82,7 +90,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
 
     const tuition = stItem.tuitionFee !== undefined && stItem.tuitionFee !== null && stItem.tuitionFee > 0
       ? stItem.tuitionFee
-      : (currentTotal > 0 ? Math.max(0, currentTotal - transport - other) : (st.tuitionFee || 0));
+      : (baseTotal > 0 ? Math.max(0, baseTotal - transport - other) : 0);
 
     setTuitionFeeInput(tuition.toString());
     setTransportFeeInput(transport.toString());
@@ -97,7 +105,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
     }
     setOtherFeesInput(otherFeesList);
 
-    setEditFeeAmount(currentTotal > 0 ? currentTotal.toString() : '');
+    setEditFeeAmount(baseTotal > 0 ? baseTotal.toString() : '');
     setEditFeeModalOpen(true);
   };
 
@@ -119,7 +127,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         studentId: editStudentItem.student._id,
         month: selectedMonth,
         year: selectedYear,
-        academicYear: `${selectedYear}-${Number(selectedYear) + 1}`,
+        academicYear: targetAcademicYear,
         tuitionFee: Number(tuitionFeeInput) || 0,
         transportFee: Number(transportFeeInput) || 0,
         otherFees: otherFeesInput.map(of => ({ category: of.category, amount: Number(of.amount) || 0 })),
@@ -140,90 +148,46 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
   const [transportPayInput, setTransportPayInput] = useState('0');
   const [otherPayInputs, setOtherPayInputs] = useState({});
   const [carriedPayInput, setCarriedPayInput] = useState('0');
-  const [carryForwardChecked, setCarryForwardChecked] = useState(false);
+  const [selectedCarryMonths, setSelectedCarryMonths] = useState([]);
+
+  const priorUnpaidMonths = activeStudent?.priorUnpaidMonths || [];
+  const selectedCarryItems = priorUnpaidMonths.filter((m) => selectedCarryMonths.includes(m.monthIndex));
+  const selectedCarryTotal = selectedCarryItems.reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0);
+  const selectedCarryLabel = selectedCarryItems.map((m) => m.month).join(', ');
 
   const totalOtherPaymentSum = Object.values(otherPayInputs).reduce((sum, val) => sum + (Number(val) || 0), 0);
-  const totalPaymentSum = (Number(tuitionPayInput) || 0) + (Number(transportPayInput) || 0) + totalOtherPaymentSum + (carryForwardChecked ? (Number(carriedPayInput) || 0) : 0);
+  const hasCarriedDue = selectedCarryTotal > 0 || ((activeStudent?.carriedForwardFrom?.amount || 0) > 0);
+  const totalPaymentSum = (Number(tuitionPayInput) || 0) + (Number(transportPayInput) || 0) + totalOtherPaymentSum + (hasCarriedDue ? (Number(carriedPayInput) || 0) : 0);
 
-  const computeCategoryBreakdownInputsClass = (stItem, isCarryChecked) => {
-    if (!stItem) return { tuition: '0', transport: '0', other: '0', carried: '0', otherFeesBreakdown: [] };
-    const st = stItem.student || {};
+  const applyClassBreakdownInputs = (stItem, carryDueVal) => {
+    const computed = computePaymentInputValues(stItem, stItem?.student || {}, {
+      includeCarryForward: carryDueVal > 0,
+      prevMonthDue: carryDueVal
+    });
+    setTuitionPayInput(computed.tuition);
+    setTransportPayInput(computed.transport);
+    setOtherPayInputs(computed.otherPayInputs);
+    setCarriedPayInput(computed.carried);
+  };
 
-    const transportVal = (stItem.transportFee !== undefined && stItem.transportFee !== null && stItem.transportFee > 0)
-      ? stItem.transportFee
-      : ((st.usesTransport && st.transportFee > 0) ? st.transportFee : 0);
+  const handleToggleCarryMonth = (monthIdx) => {
+    const nextSelected = selectedCarryMonths.includes(monthIdx)
+      ? selectedCarryMonths.filter((id) => id !== monthIdx)
+      : [...selectedCarryMonths, monthIdx].sort((a, b) => a - b);
+    setSelectedCarryMonths(nextSelected);
+    const nextTotal = priorUnpaidMonths
+      .filter((m) => nextSelected.includes(m.monthIndex))
+      .reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0);
+    applyClassBreakdownInputs(activeStudent, nextTotal);
+  };
 
-    const otherVal = stItem.otherFee || 0;
-    const carriedVal = stItem.carriedForwardFrom?.amount || 0;
-
-    const baseDueNoCarried = Math.max(0, (stItem.amountDue || 0) - (stItem.carriedForwardFrom?.amount || 0));
-    const tuitionVal = (stItem.tuitionFee !== undefined && stItem.tuitionFee !== null && stItem.tuitionFee > 0)
-      ? stItem.tuitionFee
-      : Math.max(0, baseDueNoCarried - transportVal - otherVal);
-
-    let paidTuition = 0;
-    let paidTransport = 0;
-    let paidOther = 0;
-    let paidCarried = 0;
-
-    if (stItem.payments && stItem.payments.length > 0) {
-      stItem.payments.forEach(p => {
-        paidTuition += p.tuitionPaid || 0;
-        paidTransport += p.transportPaid || 0;
-        paidOther += p.otherPaid || 0;
-        paidCarried += p.carriedPaid || 0;
-      });
-    }
-
-    const totalCategoryPaid = paidTuition + paidTransport + paidOther + paidCarried;
-    const paid = stItem.amountPaid || 0;
-
-    let dueTuition, dueTransport, dueOther, dueCarried;
-
-    if (totalCategoryPaid === 0 && paid > 0) {
-      // Fallback to greedy allocation for legacy payments
-      let rem = paid;
-
-      dueCarried = carriedVal;
-      if (rem >= dueCarried) { rem -= dueCarried; dueCarried = 0; } else { dueCarried -= rem; rem = 0; }
-
-      dueTuition = tuitionVal;
-      if (rem >= dueTuition) { rem -= dueTuition; dueTuition = 0; } else { dueTuition -= rem; rem = 0; }
-
-      dueTransport = transportVal;
-      if (rem >= dueTransport) { rem -= dueTransport; dueTransport = 0; } else { dueTransport -= rem; rem = 0; }
-
-      dueOther = otherVal;
-      if (rem >= dueOther) { rem -= dueOther; dueOther = 0; } else { dueOther -= rem; rem = 0; }
-    } else {
-      dueTuition = Math.max(0, tuitionVal - paidTuition);
-      dueTransport = Math.max(0, transportVal - paidTransport);
-      dueOther = Math.max(0, otherVal - paidOther);
-      dueCarried = Math.max(0, carriedVal - paidCarried);
-    }
-
-    let otherFeesBreakdown = [];
-    if (stItem.otherFees && stItem.otherFees.length > 0) {
-      stItem.otherFees.forEach(fee => {
-        otherFeesBreakdown.push({
-          category: fee.category,
-          due: Math.max(0, fee.amount - (fee.paid || 0))
-        });
-      });
-    } else if (otherVal > 0) {
-      otherFeesBreakdown.push({
-        category: stItem.otherFeeType || 'Other Fee',
-        due: dueOther
-      });
-    }
-
-    return {
-      tuition: dueTuition.toString(),
-      transport: dueTransport.toString(),
-      other: dueOther.toString(),
-      carried: dueCarried.toString(),
-      otherFeesBreakdown
-    };
+  const handleToggleAllCarryMonths = (checked) => {
+    const nextSelected = checked ? priorUnpaidMonths.map((m) => m.monthIndex) : [];
+    setSelectedCarryMonths(nextSelected);
+    const nextTotal = checked
+      ? priorUnpaidMonths.reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0)
+      : 0;
+    applyClassBreakdownInputs(activeStudent, nextTotal);
   };
 
   const handleOpenPaymentModal = (stItem) => {
@@ -232,19 +196,9 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
       return;
     }
     setActiveStudent(stItem);
-    setCarryForwardChecked(false);
+    setSelectedCarryMonths([]);
 
-    const inputs = computeCategoryBreakdownInputsClass(stItem, false);
-    setTuitionPayInput(inputs.tuition);
-    setTransportPayInput(inputs.transport);
-    
-    const newOtherInputs = {};
-    inputs.otherFeesBreakdown.forEach(of => {
-      newOtherInputs[of.category] = of.due.toString();
-    });
-    setOtherPayInputs(newOtherInputs);
-
-    setCarriedPayInput(inputs.carried);
+    applyClassBreakdownInputs(stItem, 0);
 
     setPaymentMode('Cash');
     setRemark('');
@@ -265,7 +219,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
       const res = await feeService.collectMonthlyFeePayment({
         studentId: activeStudent.student._id,
         month: selectedMonth,
-        year: selectedYear,
+        year: data?.year || selectedYear,
+        academicYear: targetAcademicYear,
         amount: totalPaymentSum,
         tuitionPaid: Number(tuitionPayInput) || 0,
         transportPaid: Number(transportPayInput) || 0,
@@ -277,13 +232,14 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         carriedPaid: Number(carriedPayInput) || 0,
         paymentMode,
         remark: remark.trim() || `Monthly Fee for ${selectedMonth}`,
-        carryForwardPreviousDue: carryForwardChecked
+        carryForwardPreviousDue: selectedCarryMonths.length > 0,
+        carryForwardMonths: selectedCarryMonths
       });
 
       toast.success('Payment recorded successfully!', { id: toastId });
 
-      const priorPaid = activeStudent.amountPaid || 0;
-      const openingDues = Math.max(0, activeStudent.amountDue - priorPaid);
+      const priorSettled = (activeStudent.amountPaid || 0) + (activeStudent.compensationAmount || 0);
+      const openingDues = Math.max(0, ((activeStudent.amountDue || 0) + selectedCarryTotal) - priorSettled);
       const remainingBalance = Math.max(0, openingDues - totalPaymentSum);
 
       setSuccessReceiptData(res?.payment ? { ...res.payment, student: activeStudent.student } : {
@@ -297,8 +253,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         paymentMode,
         date: new Date(),
         month: selectedMonth,
-        year: selectedYear,
-        academicYear: `${selectedYear}-${Number(selectedYear) + 1}`,
+        year: data?.year || selectedYear,
+        academicYear: targetAcademicYear,
         amountDue: openingDues,
         remainingBalance,
         remark: remark.trim(),
@@ -332,13 +288,13 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
     return <div className="py-12 flex justify-center"><LoadingSpinner size="lg" /></div>;
   }
 
-  const summary = data?.summary || { totalStudents: 0, paidCount: 0, partialCount: 0, dueCount: 0, notSetCount: 0 };
+  const summary = data?.summary || { totalStudents: 0, paidCount: 0, partialCount: 0, dueCount: 0, carriedCount: 0, notSetCount: 0 };
   const isConfigured = data?.isConfigured;
 
   return (
     <div className="space-y-4">
       {/* Overview Stat Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
         <div className="rounded-card border border-gray-200 bg-white p-3.5 shadow-flat">
           <p className="text-[10px] font-bold uppercase text-gray-400">Total Roster</p>
           <p className="text-xl font-extrabold text-navy-900 mt-1">{summary.totalStudents}</p>
@@ -357,6 +313,11 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         <div className="rounded-card border border-red-200 bg-red-50/40 p-3.5 shadow-flat">
           <p className="text-[10px] font-bold uppercase text-red-800">Due (Unpaid)</p>
           <p className="text-xl font-extrabold text-red-900 mt-1">{summary.dueCount}</p>
+        </div>
+
+        <div className="rounded-card border border-purple-200 bg-purple-50/40 p-3.5 shadow-flat">
+          <p className="text-[10px] font-bold uppercase text-purple-800">Carried</p>
+          <p className="text-xl font-extrabold text-purple-900 mt-1">{summary.carriedCount || 0}</p>
         </div>
 
         <div className="rounded-card border border-gray-300 bg-gray-50 p-3.5 shadow-flat">
@@ -379,7 +340,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto text-xs">
-          {['ALL', 'Paid', 'Partial', 'Due', 'Not Set'].map((status) => (
+          {['ALL', 'Paid', 'Partial', 'Due', 'Carried', 'Not Set'].map((status) => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
@@ -416,6 +377,10 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
           {filteredStudents.map((item) => {
             const st = item.student;
             const theme = FEE_STATUS_THEME[item.status] || FEE_STATUS_THEME['Not Set'];
+            const carriedIn = item.carriedForwardFrom?.amount || 0;
+            const carriedOut = item.carriedForwardTo?.amount || 0;
+            const monthAmount = Math.max(0, (Number(item.amountDue) || 0) + carriedOut - carriedIn);
+            const cardBalance = Number(item.balance) || 0;
 
             return (
               <div
@@ -447,26 +412,38 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 my-3 text-xs">
+                  <div className="grid grid-cols-3 gap-2 my-3 text-xs">
                     <div>
-                      <span className="text-[10px] text-gray-400 font-semibold uppercase">Amount Due</span>
-                      <p className="font-extrabold text-navy-900">₹{item.amountDue}</p>
+                      <span className="text-[10px] text-gray-400 font-semibold uppercase block">Amount</span>
+                      <p className="font-extrabold text-navy-900">₹{monthAmount}</p>
                     </div>
                     <div>
-                      <span className="text-[10px] text-gray-400 font-semibold uppercase">Amount Paid</span>
+                      <span className="text-[10px] text-gray-400 font-semibold uppercase block">Paid</span>
                       <p className="font-extrabold text-schoolGreen-900">₹{item.amountPaid}</p>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-gray-400 font-semibold uppercase block">Balance</span>
+                      <p className={`font-extrabold ${cardBalance > 0 ? 'text-red-700' : 'text-schoolGreen-800'}`}>
+                        ₹{cardBalance}
+                      </p>
                     </div>
                   </div>
 
                   {st.usesTransport && (
                     <div className="mb-2 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
-                      🚌 Transport Fee: ₹{st.transportFee || 0} {st.transportRoute ? `(${st.transportRoute})` : ''}
+                      🚌 Transport Fee: ₹{item.transportFee ?? st.transportFee ?? 0} {st.transportRoute ? `(${st.transportRoute})` : ''}
                     </div>
                   )}
 
-                  {item.carriedForwardFrom?.amount > 0 && (
+                  {carriedIn > 0 && (
                     <div className="mb-2 text-[10px] font-bold text-purple-950 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md">
-                      📌 Carry Forward: +₹{item.carriedForwardFrom.amount} (from {item.carriedForwardFrom.month})
+                      📌 Carried from {item.carriedForwardFrom.month}: +₹{carriedIn}
+                    </div>
+                  )}
+
+                  {carriedOut > 0 && (
+                    <div className="mb-2 text-[10px] font-bold text-indigo-950 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
+                      ↗️ Carried to {item.carriedForwardTo.month}: ₹{carriedOut}
                     </div>
                   )}
                 </div>
@@ -481,7 +458,9 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
                   }`}
                 >
                   <Wallet className="h-3.5 w-3.5" />
-                  {isConfigured ? (item.amountPaid >= item.amountDue ? 'Record Additional' : 'Collect Payment') : 'Fee Not Set'}
+                  {isConfigured
+                    ? (cardBalance <= 0 ? (carriedOut > 0 ? 'Carried (View / Add)' : 'Record Additional') : 'Collect Payment')
+                    : 'Fee Not Set'}
                 </button>
               </div>
             );
@@ -504,70 +483,97 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
                 <span>{activeStudent.student.firstName} {activeStudent.student.lastName} ({selectedClass})</span>
               </div>
               {(() => {
-                const transVal = (activeStudent.transportFee !== undefined && activeStudent.transportFee !== null && activeStudent.transportFee > 0)
-                  ? activeStudent.transportFee
-                  : ((activeStudent.student.usesTransport && activeStudent.student.transportFee > 0) ? activeStudent.student.transportFee : 0);
-                const otherVal = activeStudent.otherFee || 0;
-                const tuitVal = (activeStudent.tuitionFee !== undefined && activeStudent.tuitionFee !== null && activeStudent.tuitionFee > 0)
-                  ? activeStudent.tuitionFee
-                  : Math.max(0, activeStudent.amountDue - transVal - otherVal);
+                const breakdown = computeMonthlyCategoryBreakdown(activeStudent, activeStudent.student || {}, {
+                  includeCarryForward: selectedCarryTotal > 0,
+                  prevMonthDue: selectedCarryTotal
+                });
+                const { tuition, transport, carried } = breakdown.totals;
+                const carriedSourceLabel = [activeStudent.carriedForwardFrom?.month, selectedCarryLabel]
+                  .filter(Boolean)
+                  .join(', ');
 
                 return (
                   <>
                     <div className="flex justify-between text-gray-700">
                       <span>Tuition / Class Fee:</span>
-                      <span>₹{tuitVal}</span>
+                      <span>
+                        ₹{tuition.due}
+                        {tuition.paid > 0 && (
+                          <span className="ml-1.5 text-[10px] text-gray-500">
+                            (Paid: ₹{tuition.paid} | Rem: ₹{tuition.remaining})
+                          </span>
+                        )}
+                      </span>
                     </div>
-                    {(transVal > 0 || activeStudent.student.usesTransport) && (
+                    {(transport.due > 0 || activeStudent.student.usesTransport) && (
                       <div className="flex justify-between text-amber-900 font-medium">
                         <span>Transport Fee {activeStudent.student.transportRoute ? `(${activeStudent.student.transportRoute})` : ''}:</span>
-                        <span>₹{transVal}</span>
+                        <span>
+                          ₹{transport.due}
+                          {transport.paid > 0 && (
+                            <span className="ml-1.5 text-[10px] text-amber-700">
+                              (Paid: ₹{transport.paid} | Rem: ₹{transport.remaining})
+                            </span>
+                          )}
+                        </span>
                       </div>
                     )}
-                    {activeStudent.otherFees && activeStudent.otherFees.length > 0 ? (
-                      activeStudent.otherFees.map((fee, idx) => (
-                        <div key={idx} className="flex justify-between text-blue-900 font-medium">
-                          <span>{fee.category}:</span>
-                          <span>₹{fee.amount}</span>
-                        </div>
-                      ))
-                    ) : (
-                      otherVal > 0 && (
-                        <div className="flex justify-between text-blue-900 font-medium">
-                          <span>{activeStudent.otherFeeType || 'Other Fee'}:</span>
-                          <span>₹{otherVal}</span>
-                        </div>
-                      )
+                    {breakdown.otherFeesBreakdown.map((fee, idx) => (
+                      <div key={idx} className="flex justify-between text-blue-900 font-medium">
+                        <span>{fee.category}:</span>
+                        <span>
+                          ₹{fee.amount}
+                          {fee.paid > 0 && (
+                            <span className="ml-1.5 text-[10px] text-blue-700">
+                              (Paid: ₹{fee.paid} | Rem: ₹{fee.due})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                    {carried.due > 0 && (
+                      <div className="flex justify-between text-purple-950 font-bold bg-purple-100/70 px-2 py-1 rounded border border-purple-200">
+                        <span>Carried Due ({carriedSourceLabel || 'Previous'}):</span>
+                        <span>
+                          +₹{carried.due}
+                          {carried.paid > 0 && (
+                            <span className="ml-1.5 text-[10px] text-purple-800 font-semibold">
+                              (Paid: ₹{carried.paid} | Rem: ₹{carried.remaining})
+                            </span>
+                          )}
+                        </span>
+                      </div>
                     )}
                   </>
                 );
               })()}
               <div className="flex justify-between text-navy-900 font-bold border-t border-navy-200 pt-1">
                 <span>Total Month Dues:</span>
-                <span>₹{activeStudent.amountDue}</span>
+                <span>₹{(activeStudent.amountDue || 0) + selectedCarryTotal}</span>
               </div>
               <div className="flex justify-between text-schoolGreen-900 font-bold">
                 <span>Already Paid:</span>
                 <span>₹{activeStudent.amountPaid}</span>
               </div>
+              {(activeStudent.compensationAmount || 0) > 0 && (
+                <div className="flex justify-between text-amber-900 font-bold">
+                  <span>Compensation Waiver:</span>
+                  <span>-₹{activeStudent.compensationAmount}</span>
+                </div>
+              )}
               <div className="flex justify-between text-red-900 font-bold border-t border-navy-200 pt-1">
                 <span>Remaining Dues Balance:</span>
-                <span>₹{Math.max(0, activeStudent.amountDue - activeStudent.amountPaid)}</span>
+                <span>₹{Math.max(0, ((activeStudent.amountDue || 0) + selectedCarryTotal) - ((activeStudent.amountPaid || 0) + (activeStudent.compensationAmount || 0)))}</span>
               </div>
             </div>
 
-            <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-lg flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="carryForwardCheckClass"
-                checked={carryForwardChecked}
-                onChange={(e) => setCarryForwardChecked(e.target.checked)}
-                className="h-4 w-4 text-navy-900 rounded border-gray-300 focus:ring-navy-900"
-              />
-              <label htmlFor="carryForwardCheckClass" className="text-xs font-bold text-amber-950 cursor-pointer">
-                Include previous unpaid dues from prior month into {selectedMonth}
-              </label>
-            </div>
+            <CarryForwardSelector
+              priorUnpaidMonths={priorUnpaidMonths}
+              selectedCarryMonths={selectedCarryMonths}
+              onToggleMonth={handleToggleCarryMonth}
+              onToggleAll={handleToggleAllCarryMonths}
+              targetMonthName={selectedMonth}
+            />
 
             {/* Itemized Payment Category Inputs */}
             <div className="space-y-3 bg-gray-50 p-3.5 rounded-xl border border-gray-200">
@@ -624,7 +630,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
                   </div>
                 ))}
 
-                {(carryForwardChecked || (activeStudent?.carriedForwardFrom?.amount > 0)) && (
+                {(selectedCarryTotal > 0 || (activeStudent?.carriedForwardFrom?.amount > 0)) && (
                   <div>
                     <label className="block text-[10px] font-bold text-purple-900 uppercase tracking-wider mb-1">
                       Carried Due Payment (₹)

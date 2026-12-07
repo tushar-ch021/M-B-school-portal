@@ -3,6 +3,14 @@ import Webcam from 'react-webcam';
 import { Camera, Upload, RefreshCw, CheckCircle, Image as ImageIcon } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+const ALLOWED_RASTER_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif'
+]);
+
 const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
   const [mode, setMode] = useState('upload'); // 'upload' or 'camera'
   const [preview, setPreview] = useState(initialPreviewUrl);
@@ -21,8 +29,8 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      toast.error('Please select a valid image file');
+    if (!ALLOWED_RASTER_MIME_TYPES.has((file.type || '').toLowerCase())) {
+      toast.error('Please select a valid JPEG, PNG, WebP, or GIF image file');
       return;
     }
 
@@ -171,7 +179,7 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
             Select File
             <input
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif"
               className="hidden"
               onChange={handleFileChange}
             />

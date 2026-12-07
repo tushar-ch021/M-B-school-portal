@@ -4,6 +4,7 @@ const FeePayment = require('../models/FeePayment');
 const FeeRecord = require('../models/FeeRecord');
 const MonthlyFee = require('../models/MonthlyFee');
 const { uploadAndOptimize } = require('../utils/cloudinaryUpload');
+const { decodeAndValidateBase64Image } = require('../utils/imageValidator');
 const { generateStudentSerial } = require('../utils/serialNoGenerator');
 const { invalidateDashboardCache } = require('./feeController');
 const cloudinary = require('../config/cloudinary');
@@ -12,23 +13,17 @@ const asyncHandler = require('../utils/asyncHandler');
 // Escape special regex characters to prevent ReDoS attacks
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Helper to convert base64 image string to buffer
-const getBufferFromBase64 = (base64String) => {
-  const base64Data = base64String.split(';base64,').pop();
-  return Buffer.from(base64Data, 'base64');
-};
-
 // @desc    Admit a new student
 // @route   POST /api/students
 // @access  Private
 const admitStudent = asyncHandler(async (req, res) => {
   let fileBuffer;
 
-  // Extract file from either multipart upload or camera base64 string
+  // Extract file from either multipart upload or camera base64 string (both validated by magic bytes)
   if (req.file) {
     fileBuffer = req.file.buffer;
   } else if (req.body.photoBase64) {
-    fileBuffer = getBufferFromBase64(req.body.photoBase64);
+    fileBuffer = decodeAndValidateBase64Image(req.body.photoBase64);
   }
 
   if (!fileBuffer) {
@@ -121,8 +116,12 @@ const admitStudent = asyncHandler(async (req, res) => {
   }
 
   const isTransport = usesTransport === 'true' || usesTransport === true;
-  const parsedTuition = tuitionFee !== undefined ? (Number(tuitionFee) || 0) : 0;
-  const parsedTransport = transportFee !== undefined ? (Number(transportFee) || 0) : 0;
+  const parsedTuition = tuitionFee !== undefined && tuitionFee !== '' ? Number(tuitionFee) : 0;
+  const parsedTransport = transportFee !== undefined && transportFee !== '' ? Number(transportFee) : 0;
+  if (!Number.isFinite(parsedTuition) || parsedTuition < 0 || !Number.isFinite(parsedTransport) || parsedTransport < 0) {
+    res.status(400);
+    throw new Error('Tuition fee and transport fee must be non-negative numbers');
+  }
   const calculatedTotalFee = parsedTuition + (isTransport ? parsedTransport : 0);
 
   const student = await Student.create({
@@ -186,7 +185,7 @@ const getStudents = asyncHandler(async (req, res) => {
   const query = { isActive: true, isRemoved: { $ne: true } };
 
   // Handle keyword search for name, serial number, roll number, father name, or full name
-  if (search && search.trim()) {
+  if (typeof search === 'string' && search.trim()) {
     const safeSearch = escapeRegex(search.trim());
     const searchRegex = new RegExp(safeSearch, 'i');
     query.$or = [
@@ -209,23 +208,23 @@ const getStudents = asyncHandler(async (req, res) => {
 
     // If a class or section was explicitly specified alongside search, allow filter to narrow if both exist,
     // but if searching globally without matching class, let global search take priority
-    if (className) {
+    if (typeof className === 'string' && className.trim()) {
       query.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
     }
-    if (section) {
+    if (typeof section === 'string' && section.trim()) {
       query.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
     }
   } else {
-    if (className) {
+    if (typeof className === 'string' && className.trim()) {
       query.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
     }
-    if (section) {
+    if (typeof section === 'string' && section.trim()) {
       query.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
     }
   }
 
-  const pageNum = parseInt(page, 10) || 1;
-  const limitNum = parseInt(limit, 10) || 20;
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(Math.max(1, parseInt(limit, 10) || 20), 1000);
   const skip = (pageNum - 1) * limitNum;
 
   const totalCount = await Student.countDocuments(query);
@@ -277,7 +276,7 @@ const updateStudent = asyncHandler(async (req, res) => {
   if (req.file) {
     fileBuffer = req.file.buffer;
   } else if (req.body.photoBase64) {
-    fileBuffer = getBufferFromBase64(req.body.photoBase64);
+    fileBuffer = decodeAndValidateBase64Image(req.body.photoBase64);
   }
 
   if (fileBuffer) {
@@ -333,8 +332,16 @@ const updateStudent = asyncHandler(async (req, res) => {
   const isTransport = req.body.usesTransport !== undefined
     ? (req.body.usesTransport === 'true' || req.body.usesTransport === true)
     : student.usesTransport;
-  const tuition = req.body.tuitionFee !== undefined ? (Number(req.body.tuitionFee) || 0) : (student.tuitionFee ?? 0);
-  const transport = req.body.transportFee !== undefined ? (Number(req.body.transportFee) || 0) : (student.transportFee ?? 0);
+  const tuition = req.body.tuitionFee !== undefined && req.body.tuitionFee !== ''
+    ? Number(req.body.tuitionFee)
+    : (student.tuitionFee ?? 0);
+  const transport = req.body.transportFee !== undefined && req.body.transportFee !== ''
+    ? Number(req.body.transportFee)
+    : (student.transportFee ?? 0);
+  if (!Number.isFinite(tuition) || tuition < 0 || !Number.isFinite(transport) || transport < 0) {
+    res.status(400);
+    throw new Error('Tuition fee and transport fee must be non-negative numbers');
+  }
   let updatedSerialNo = student.serialNo;
   if (req.body.serialNo && req.body.serialNo.trim() !== student.serialNo) {
     const trimmedSerial = req.body.serialNo.trim();
@@ -412,24 +419,25 @@ const updateStudent = asyncHandler(async (req, res) => {
       record.class = fieldsToUpdate.class;
       record.section = fieldsToUpdate.section;
 
-      if (record.amountPaid === 0) {
-        let targetTuition = fieldsToUpdate.tuitionFee;
-        if (targetTuition === 0) {
-          // Look up new class configuration for this specific month & year
-          const feeConfig = await MonthlyFee.findOne({
-            class: fieldsToUpdate.class,
-            month: record.month,
-            year: record.year
-          });
-          targetTuition = feeConfig ? feeConfig.amountDue : 0;
-        }
+      if ((Number(record.amountPaid) || 0) === 0 && (Number(record.compensationAmount) || 0) === 0 && (Number(record.carriedForwardTo?.amount) || 0) === 0) {
+        const feeConfig = await MonthlyFee.findOne({
+          class: fieldsToUpdate.class,
+          academicYear: record.academicYear,
+          monthIndex: record.monthIndex
+        }) || await MonthlyFee.findOne({
+          class: fieldsToUpdate.class,
+          month: record.month,
+          year: record.year
+        });
 
+        const targetTuition = feeConfig ? feeConfig.amountDue : (record.tuitionFee || 0);
         const transport = fieldsToUpdate.usesTransport ? (fieldsToUpdate.transportFee || 0) : 0;
         const other = record.otherFee || 0;
+        const carried = record.carriedForwardFrom?.amount || 0;
 
         record.tuitionFee = targetTuition;
         record.transportFee = transport;
-        record.amountDue = targetTuition + transport + other;
+        record.amountDue = targetTuition + transport + other + carried;
       }
       await record.save();
     }
@@ -477,12 +485,11 @@ const removeStudent = asyncHandler(async (req, res) => {
   }
 
   const { reason } = req.body;
-  if (!reason || !reason.trim()) {
+  if (typeof reason !== 'string' || !reason.trim()) {
     res.status(400);
     throw new Error('Please provide a reason for removing this student');
   }
 
-  // Use findByIdAndUpdate to bypass validation rules on other unmodified fields
   const updatedStudent = await Student.findByIdAndUpdate(
     req.params.id,
     {
@@ -491,7 +498,7 @@ const removeStudent = asyncHandler(async (req, res) => {
       removalReason: reason.trim(),
       removedAt: new Date()
     },
-    { new: true, runValidators: false }
+    { new: true, runValidators: true }
   );
 
   // Invalidate in-memory dashboard metrics cache
@@ -507,14 +514,14 @@ const getRemovedStudents = asyncHandler(async (req, res) => {
   const { className, section, search, page = 1, limit = 50 } = req.query;
   const query = { isRemoved: true };
 
-  if (className) {
-    query.class = className;
+  if (typeof className === 'string' && className.trim()) {
+    query.class = className.trim();
   }
-  if (section) {
-    query.section = section;
+  if (typeof section === 'string' && section.trim()) {
+    query.section = section.trim();
   }
 
-  if (search && search.trim()) {
+  if (typeof search === 'string' && search.trim()) {
     const safeSearch = escapeRegex(search.trim());
     const searchRegex = new RegExp(safeSearch, 'i');
     query.$or = [
@@ -534,8 +541,8 @@ const getRemovedStudents = asyncHandler(async (req, res) => {
     ];
   }
 
-  const pageNum = parseInt(page, 10) || 1;
-  const limitNum = parseInt(limit, 10) || 50;
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(Math.max(1, parseInt(limit, 10) || 50), 500);
   const skip = (pageNum - 1) * limitNum;
 
   const totalCount = await Student.countDocuments(query);
@@ -568,7 +575,6 @@ const restoreStudent = asyncHandler(async (req, res) => {
     throw new Error('This student is not in the removed list');
   }
 
-  // Use findByIdAndUpdate to bypass validation rules on other fields
   const updatedStudent = await Student.findByIdAndUpdate(
     req.params.id,
     {
@@ -577,7 +583,7 @@ const restoreStudent = asyncHandler(async (req, res) => {
       removalReason: '',
       $unset: { removedAt: 1 }
     },
-    { new: true, runValidators: false }
+    { new: true, runValidators: true }
   );
 
   // Invalidate in-memory dashboard metrics cache
@@ -616,7 +622,7 @@ const failStudent = asyncHandler(async (req, res) => {
 // @access  Private
 const checkSerialNo = asyncHandler(async (req, res) => {
   const { serialNo, excludeId } = req.query;
-  if (!serialNo || !serialNo.trim()) {
+  if (typeof serialNo !== 'string' || !serialNo.trim()) {
     return res.status(200).json({ exists: false, message: 'Serial number is empty' });
   }
 

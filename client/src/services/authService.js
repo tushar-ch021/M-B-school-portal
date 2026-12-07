@@ -9,8 +9,15 @@ const authService = {
     return response.data;
   },
 
-  logout: () => {
+  logout: (notifyServer = true) => {
+    const token = localStorage.getItem('bris_admin_token');
     localStorage.removeItem('bris_admin_token');
+    if (notifyServer && token) {
+      api.post('/auth/logout', null, {
+        headers: { Authorization: `Bearer ${token}` },
+        _skipAuthRedirect: true
+      }).catch(() => {});
+    }
   },
 
   getProfile: async () => {
@@ -20,11 +27,17 @@ const authService = {
 
   updateAccount: async (payload) => {
     const response = await api.put('/auth/update-account', payload);
+    if (response.data && response.data.token) {
+      localStorage.setItem('bris_admin_token', response.data.token);
+    }
     return response.data;
   },
 
   changePassword: async (payload) => {
     const response = await api.put('/auth/change-password', payload);
+    if (response.data && response.data.token) {
+      localStorage.setItem('bris_admin_token', response.data.token);
+    }
     return response.data;
   },
 

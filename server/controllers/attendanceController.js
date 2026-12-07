@@ -1,7 +1,18 @@
+const crypto = require('crypto');
 const Attendance = require('../models/Attendance');
 const Student = require('../models/Student');
 const Admin = require('../models/Admin');
 const asyncHandler = require('../utils/asyncHandler');
+
+const ALLOWED_STAFF_ROLES = new Set([
+  'Teacher',
+  'Headmaster',
+  'Accountant',
+  'Librarian',
+  'Sports Coach',
+  'Admin Assistant',
+  'Support Staff'
+]);
 
 // Helper to normalize date to YYYY-MM-DD midnight UTC
 const normalizeDate = (dateString) => {
@@ -303,15 +314,15 @@ const getStaffAttendanceByDate = asyncHandler(async (req, res) => {
 const addStaffMember = asyncHandler(async (req, res) => {
   const { name, email, phone, role, assignedClass, assignedSection } = req.body;
 
-  if (!name || !name.trim()) {
+  if (typeof name !== 'string' || !name.trim()) {
     res.status(400);
     throw new Error('Please provide staff member name');
   }
 
-  let cleanEmail = email ? email.trim().toLowerCase() : '';
+  let cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!cleanEmail) {
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const randomSuffix = crypto.randomInt(1000, 10000);
     cleanEmail = `${slug}_${Date.now()}_${randomSuffix}@mbps.internal`;
   } else {
     const existingStaff = await Admin.findOne({ email: cleanEmail });
@@ -321,18 +332,25 @@ const addStaffMember = asyncHandler(async (req, res) => {
     }
   }
 
+  const normalizedRole = typeof role === 'string' && role.trim() ? role.trim() : 'Teacher';
+  if (!ALLOWED_STAFF_ROLES.has(normalizedRole)) {
+    res.status(400);
+    throw new Error('Invalid staff role selected.');
+  }
+
   const bcrypt = require('bcryptjs');
-  const staffPassword = 'staff' + Math.floor(100000 + Math.random() * 900000);
+  // High-entropy unusable credential (staff accounts are non-login attendance records)
+  const staffPassword = crypto.randomBytes(32).toString('hex');
   const hashedPassword = await bcrypt.hash(staffPassword, 12);
 
   const newStaff = await Admin.create({
     name: name.trim(),
     email: cleanEmail,
-    phone: phone ? phone.trim() : '',
+    phone: typeof phone === 'string' ? phone.trim() : '',
     password: hashedPassword,
-    role: role || 'Teacher',
-    assignedClass: assignedClass || '',
-    assignedSection: assignedSection || ''
+    role: normalizedRole,
+    assignedClass: typeof assignedClass === 'string' ? assignedClass.trim() : '',
+    assignedSection: typeof assignedSection === 'string' ? assignedSection.trim() : ''
   });
 
   res.status(201).json({

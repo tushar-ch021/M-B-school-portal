@@ -29,6 +29,11 @@ const isMailerConfigured = () => Boolean(getEmailProvider());
 
 const sendViaWebhook = async ({ to, subject, text, html }) => {
   const webhookUrl = process.env.EMAIL_WEBHOOK_URL.trim();
+  const secret = (process.env.EMAIL_WEBHOOK_SECRET || '').trim();
+  if (!secret) {
+    console.warn('SECURITY WARNING: EMAIL_WEBHOOK_URL is configured without EMAIL_WEBHOOK_SECRET.');
+  }
+
   const response = await fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -37,27 +42,27 @@ const sendViaWebhook = async ({ to, subject, text, html }) => {
       subject,
       text,
       html,
-      secret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim()
+      secret
     }),
     signal: AbortSignal.timeout(15000)
   });
 
   const bodyText = await response.text();
   if (!response.ok) {
-    throw new Error(`Email webhook failed (${response.status}): ${bodyText.slice(0, 200)}`);
+    console.error(`Email webhook HTTP ${response.status}:`, bodyText.slice(0, 200));
+    throw new Error(`Email webhook request failed (${response.status}).`);
   }
 
   let parsed;
   try {
     parsed = JSON.parse(bodyText);
   } catch {
-    throw new Error(
-      'Email webhook returned a non-JSON response. Ensure your Google Apps Script is deployed as a Web App with "Who has access: Anyone" and the URL ends with /exec.'
-    );
+    throw new Error('Email webhook returned a non-JSON response.');
   }
 
   if (parsed && parsed.ok === false) {
-    throw new Error(parsed.error || 'Email webhook rejected the request');
+    console.error('Email webhook rejected payload:', parsed.error);
+    throw new Error('Email webhook rejected the request.');
   }
 };
 
@@ -86,7 +91,8 @@ const sendViaBrevo = async ({ to, subject, text, html, schoolName }) => {
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Brevo API error (${response.status}): ${errText.slice(0, 200)}`);
+    console.error(`Brevo API error (${response.status}):`, errText.slice(0, 200));
+    throw new Error(`Brevo email delivery failed (${response.status}).`);
   }
 };
 
@@ -112,7 +118,8 @@ const sendViaResend = async ({ to, subject, text, html, schoolName }) => {
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Resend API error (${response.status}): ${errText.slice(0, 200)}`);
+    console.error(`Resend API error (${response.status}):`, errText.slice(0, 200));
+    throw new Error(`Resend email delivery failed (${response.status}).`);
   }
 };
 

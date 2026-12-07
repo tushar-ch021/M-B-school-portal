@@ -10,7 +10,7 @@ export const admissionSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters').trim(),
   lastName: z.string().min(1, 'Last name is required').trim(),
   dob: z.string().min(1, 'Date of birth is required'),
-  gender: z.enum(['Male', 'Female', 'Other'], { errorMap: () => ({ message: 'Please select a gender' }) }),
+  gender: z.enum(['Male', 'Female', 'Other'], { error: 'Please select a gender' }),
   bloodGroup: z.string().optional(),
 
   class: z.string().min(1, 'Class is required').trim(),
@@ -46,7 +46,7 @@ export const admissionSchema = z.object({
     .refine((val) => !val || phoneRegex.test(val), {
       message: 'Enter a valid 10-digit contact number'
     }),
-  category: z.enum(['General', 'OBC', 'SC', 'ST', 'EWS'], { errorMap: () => ({ message: 'Please select a category' }) }),
+  category: z.enum(['General', 'OBC', 'SC', 'ST', 'EWS'], { error: 'Please select a category' }),
 
   previousSchool: z.object({
     name: z.string().optional(),
@@ -102,7 +102,7 @@ export const admissionSchema = z.object({
 export const feeCollectionSchema = z.object({
   academicYear: z.string().min(1, 'Academic year is required'),
   paymentMode: z.enum(['Cash', 'Cheque', 'DD', 'Online', 'UPI'], {
-    errorMap: () => ({ message: 'Please select a payment mode' })
+    error: 'Please select a payment mode'
   }),
   payableAt: z.string().optional(),
   remark: z.string().optional(),

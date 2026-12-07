@@ -1,9 +1,39 @@
+const mongoose = require('mongoose');
 const FeePayment = require('../models/FeePayment');
 const Student = require('../models/Student');
 const FeeRecord = require('../models/FeeRecord');
 const MonthlyFee = require('../models/MonthlyFee');
 const { generateReceiptNo } = require('../utils/serialNoGenerator');
 const asyncHandler = require('../utils/asyncHandler');
+
+const FEE_STUDENT_POPULATE_FIELDS =
+  'serialNo firstName lastName fatherName address apaarId class section category usesTransport transportFee transportRoute rollNo';
+
+const runWithOptionalTransaction = async (workFn) => {
+  let session = null;
+  try {
+    session = await mongoose.startSession();
+    let result;
+    await session.withTransaction(async () => {
+      result = await workFn(session);
+    });
+    return result;
+  } catch (err) {
+    const msg = err?.message || '';
+    if (
+      err?.code === 20 ||
+      err?.codeName === 'IllegalOperation' ||
+      /Transaction numbers are only allowed on a replica set/i.test(msg)
+    ) {
+      return await workFn(null);
+    }
+    throw err;
+  } finally {
+    if (session) {
+      await session.endSession().catch(() => {});
+    }
+  }
+};
 
 // Escape special regex characters to prevent ReDoS attacks
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -13,6 +43,12 @@ const MONTH_NAMES = [
   'October', 'November', 'December', 'January', 'February', 'March'
 ];
 
+const getCurrentAcademicYear = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  return now.getMonth() < 3 ? `${y - 1}-${y}` : `${y}-${y + 1}`;
+};
+
 const getMonthYear = (academicYear, monthIndex) => {
   const years = (academicYear || '').split('-');
   const startYear = parseInt(years[0], 10) || new Date().getFullYear();
@@ -21,19 +57,91 @@ const getMonthYear = (academicYear, monthIndex) => {
 };
 
 const computeAcademicYear = (monthName, yearNum, passedAcademicYear) => {
-  if (passedAcademicYear && typeof passedAcademicYear === 'string' && passedAcademicYear.includes('-')) {
+  if (passedAcademicYear && typeof passedAcademicYear === 'string' && /^\d{4}-\d{4}$/.test(passedAcademicYear.trim())) {
     return passedAcademicYear.trim();
   }
-  const y = Number(yearNum);
+  const y = Number(yearNum) || new Date().getFullYear();
   const mIndex = MONTH_NAMES.indexOf(monthName) + 1;
   if (mIndex >= 10 || ['January', 'February', 'March'].includes(monthName)) {
-    const currentYear = new Date().getFullYear();
-    if (y > currentYear) {
-      return `${y - 1}-${y}`;
-    }
-    return `${y}-${y + 1}`;
+    return `${y - 1}-${y}`;
   }
   return `${y}-${y + 1}`;
+};
+
+const resolveMonthContext = ({ month, monthIndex, year, academicYear }) => {
+  const parsedMonthIndex = (monthIndex !== undefined && monthIndex !== null && Number(monthIndex) >= 1 && Number(monthIndex) <= 12)
+    ? Number(monthIndex)
+    : (MONTH_NAMES.indexOf(month) + 1);
+  const targetAcademicYear = computeAcademicYear(month, year, academicYear);
+  const actualYear = getMonthYear(targetAcademicYear, parsedMonthIndex);
+  return {
+    monthIndex: parsedMonthIndex,
+    academicYear: targetAcademicYear,
+    actualYear
+  };
+};
+
+const mergeOtherFeesPreservingPaid = (existingOtherFees = [], incomingOtherFees = []) => {
+  const paidByCategory = new Map();
+  existingOtherFees.forEach((item) => {
+    const key = (item.category || '').trim();
+    if (key) {
+      paidByCategory.set(key, (paidByCategory.get(key) || 0) + (Number(item.paid) || 0));
+    }
+  });
+
+  const mergedByCategory = new Map();
+  incomingOtherFees.forEach((item) => {
+    const category = (item.category || 'Other Fee').trim();
+    const amount = Math.max(0, Number(item.amount) || 0);
+    if (!mergedByCategory.has(category)) {
+      const preservedPaid = Math.min(amount, paidByCategory.get(category) || 0);
+      mergedByCategory.set(category, { category, amount, paid: preservedPaid });
+    } else {
+      const prev = mergedByCategory.get(category);
+      prev.amount += amount;
+      prev.paid = Math.min(prev.amount, paidByCategory.get(category) || 0);
+    }
+  });
+
+  return Array.from(mergedByCategory.values());
+};
+
+const extractPaidAndStatus = (rec, isConfigured, amountDue) => {
+  const amountPaid = rec ? (Number(rec.amountPaid) || 0) : 0;
+  const compensationAmount = rec ? (Number(rec.compensationAmount) || 0) : 0;
+  const compensationRemark = rec ? (rec.compensationRemark || '') : '';
+  const carriedOut = rec ? (Number(rec.carriedForwardTo?.amount) || 0) : 0;
+  const effectiveSettled = amountPaid + compensationAmount;
+
+  let status = 'Not Set';
+  if (isConfigured) {
+    if (carriedOut > 0 && effectiveSettled >= amountDue) status = 'Carried';
+    else if (amountDue === 0 || effectiveSettled >= amountDue) status = 'Paid';
+    else if (effectiveSettled === 0) status = 'Due';
+    else status = 'Partial';
+  }
+
+  const paymentsList = rec ? (rec.payments || []) : [];
+  const sumFromPayments = (field) => paymentsList.reduce((sum, p) => sum + (Number(p[field]) || 0), 0);
+  const tuitionPaid = (rec && Number(rec.tuitionPaid) > 0) ? Number(rec.tuitionPaid) : sumFromPayments('tuitionPaid');
+  const transportPaid = (rec && Number(rec.transportPaid) > 0) ? Number(rec.transportPaid) : sumFromPayments('transportPaid');
+  const otherPaid = (rec && Number(rec.otherPaid) > 0) ? Number(rec.otherPaid) : sumFromPayments('otherPaid');
+  const carriedPaid = (rec && Number(rec.carriedPaid) > 0) ? Number(rec.carriedPaid) : sumFromPayments('carriedPaid');
+
+  return {
+    amountPaid,
+    compensationAmount,
+    compensationRemark,
+    carriedOut,
+    effectiveSettled,
+    status,
+    paymentsList,
+    tuitionPaid,
+    transportPaid,
+    otherPaid,
+    carriedPaid
+  };
 };
 
 // @desc    Record a new fee collection payment
@@ -66,8 +174,12 @@ const collectFee = asyncHandler(async (req, res) => {
   let totalBalance = 0;
 
   const processedFeeItems = feeItems.map((item) => {
-    const dues = Number(item.dues) || 0;
-    const received = Number(item.received) || 0;
+    const dues = Number(item.dues);
+    const received = Number(item.received);
+    if (!Number.isFinite(dues) || dues < 0 || !Number.isFinite(received) || received < 0) {
+      res.status(400);
+      throw new Error('Fee item dues and received amounts must be non-negative numbers');
+    }
     const balance = dues - received;
 
     totalDues += dues;
@@ -75,7 +187,7 @@ const collectFee = asyncHandler(async (req, res) => {
     totalBalance += balance;
 
     return {
-      particular: item.particular,
+      particular: typeof item.particular === 'string' ? item.particular.trim() : 'Fee Item',
       dueDate: item.dueDate || new Date(),
       dues,
       received,
@@ -101,10 +213,9 @@ const collectFee = asyncHandler(async (req, res) => {
     collectedBy: req.admin._id
   });
 
-  student.tuitionFee = Math.max(0, student.tuitionFee - totalReceived);
-  await student.save();
+  invalidateDashboardCache();
 
-  await feePayment.populate('student');
+  await feePayment.populate('student', FEE_STUDENT_POPULATE_FIELDS);
   res.status(201).json(feePayment);
 });
 
@@ -121,7 +232,7 @@ const getFeeHistoryByStudent = asyncHandler(async (req, res) => {
   }
 
   const payments = await FeePayment.find({ student: studentId })
-    .populate('student')
+    .populate('student', FEE_STUDENT_POPULATE_FIELDS)
     .populate('collectedBy', 'name email')
     .sort({ createdAt: -1 });
 
@@ -142,10 +253,20 @@ const updateStudentDues = asyncHandler(async (req, res) => {
   }
 
   if (tuitionFee !== undefined) {
-    student.tuitionFee = Math.max(0, Number(tuitionFee));
+    const parsedTuition = Number(tuitionFee);
+    if (!Number.isFinite(parsedTuition) || parsedTuition < 0) {
+      res.status(400);
+      throw new Error('Tuition fee must be a non-negative number');
+    }
+    student.tuitionFee = parsedTuition;
   }
   if (transportFee !== undefined) {
-    student.transportFee = Math.max(0, Number(transportFee));
+    const parsedTransport = Number(transportFee);
+    if (!Number.isFinite(parsedTransport) || parsedTransport < 0) {
+      res.status(400);
+      throw new Error('Transport fee must be a non-negative number');
+    }
+    student.transportFee = parsedTransport;
   }
 
   student.totalFee = (student.tuitionFee || 0) + (student.usesTransport ? (student.transportFee || 0) : 0);
@@ -155,7 +276,9 @@ const updateStudentDues = asyncHandler(async (req, res) => {
   const unpaidRecords = await FeeRecord.find({
     student: studentId,
     academicYear: student.academicYear,
-    amountPaid: 0
+    amountPaid: 0,
+    compensationAmount: { $in: [0, null] },
+    'carriedForwardTo.amount': { $in: [0, null] }
   });
 
   if (unpaidRecords.length > 0) {
@@ -165,6 +288,10 @@ const updateStudentDues = asyncHandler(async (req, res) => {
         // Fallback to monthly config if tuition is 0
         const feeConfig = await MonthlyFee.findOne({
           class: student.class,
+          academicYear: record.academicYear,
+          monthIndex: record.monthIndex
+        }) || await MonthlyFee.findOne({
+          class: student.class,
           month: record.month,
           year: record.year
         });
@@ -173,13 +300,16 @@ const updateStudentDues = asyncHandler(async (req, res) => {
 
       const transport = student.usesTransport ? (student.transportFee || 0) : 0;
       const other = record.otherFee || 0;
+      const carried = record.carriedForwardFrom?.amount || 0;
 
       record.tuitionFee = targetTuition;
       record.transportFee = transport;
-      record.amountDue = targetTuition + transport + other;
+      record.amountDue = targetTuition + transport + other + carried;
       await record.save();
     }
   }
+
+  invalidateDashboardCache();
 
   res.status(200).json({
     message: 'Fee dues updated successfully',
@@ -188,21 +318,61 @@ const updateStudentDues = asyncHandler(async (req, res) => {
 });
 
 // @desc    Get fee summary stats for a student
-// @route   GET /api/fees/summary/:studentId
+// @route   GET /api/fees/student/:studentId/summary
 // @access  Private
 const getStudentFeeSummary = asyncHandler(async (req, res) => {
   const { studentId } = req.params;
 
-  const student = await Student.findById(studentId);
+  const student = await Student.findById(studentId).lean();
   if (!student) {
     res.status(404);
     throw new Error('Student not found');
   }
 
-  const payments = await FeePayment.find({ student: studentId }).lean();
+  const targetAcademicYear = student.academicYear || getCurrentAcademicYear();
+  const [payments, feeRecords] = await Promise.all([
+    FeePayment.find({ student: studentId }).lean(),
+    FeeRecord.find({ student: studentId, academicYear: targetAcademicYear }).lean()
+  ]);
 
-  const totalPaid = payments.reduce((acc, curr) => acc + (curr.totalReceived || 0), 0);
-  const currentDue = student.totalFee || 0;
+  const totalPaid = payments.reduce((acc, curr) => acc + (Number(curr.totalReceived) || 0), 0);
+  const monthlyDueTotal = feeRecords.reduce((acc, r) => acc + (Number(r.amountDue) || 0), 0);
+  const monthlySettledTotal = feeRecords.reduce(
+    (acc, r) => acc + (Number(r.amountPaid) || 0) + (Number(r.compensationAmount) || 0),
+    0
+  );
+  const monthlyRemainingBalance = feeRecords.reduce(
+    (acc, r) => acc + Math.max(0, (Number(r.amountDue) || 0) - ((Number(r.amountPaid) || 0) + (Number(r.compensationAmount) || 0))),
+    0
+  );
+
+  const assignedTuition = Number(student.tuitionFee) || 0;
+  const assignedTransport = student.usesTransport ? (Number(student.transportFee) || 0) : 0;
+  const assignedTotal = assignedTuition + assignedTransport;
+
+  let paidTuition = 0;
+  let paidTransport = 0;
+  payments.forEach((p) => {
+    if (Array.isArray(p.feeItems)) {
+      p.feeItems.forEach((item) => {
+        const label = (item.particular || '').toLowerCase();
+        if (label.includes('transport')) paidTransport += Number(item.received) || 0;
+        else if (label.includes('tuition')) paidTuition += Number(item.received) || 0;
+      });
+    }
+  });
+
+  const hasMonthlyRecords = feeRecords.length > 0;
+  const currentTotalFee = hasMonthlyRecords ? monthlyDueTotal : assignedTotal;
+  const remainingBalance = hasMonthlyRecords
+    ? monthlyRemainingBalance
+    : Math.max(0, assignedTotal - totalPaid);
+  const remainingTuition = hasMonthlyRecords
+    ? feeRecords.reduce((acc, r) => acc + Math.max(0, (Number(r.tuitionFee) || 0) - (Number(r.tuitionPaid) || 0)), 0)
+    : Math.max(0, assignedTuition - paidTuition);
+  const remainingTransport = hasMonthlyRecords
+    ? feeRecords.reduce((acc, r) => acc + Math.max(0, (Number(r.transportFee) || 0) - (Number(r.transportPaid) || 0)), 0)
+    : Math.max(0, assignedTransport - paidTransport);
 
   res.status(200).json({
     studentId: student._id,
@@ -210,9 +380,16 @@ const getStudentFeeSummary = asyncHandler(async (req, res) => {
     studentName: `${student.firstName} ${student.lastName}`,
     class: student.class,
     section: student.section,
-    totalAssignedFee: currentDue + totalPaid,
-    totalPaid,
-    currentDue,
+    usesTransport: Boolean(student.usesTransport),
+    tuitionFee: assignedTuition,
+    transportFee: assignedTransport,
+    currentTotalFee,
+    totalAssignedFee: currentTotalFee,
+    totalPaid: hasMonthlyRecords ? monthlySettledTotal : totalPaid,
+    currentDue: remainingBalance,
+    remainingBalance,
+    remainingTuition,
+    remainingTransport,
     paymentCount: payments.length
   });
 });
@@ -243,21 +420,23 @@ const getDashboardStats = asyncHandler(async (req, res) => {
   const startOfYear = new Date(today.getFullYear(), 0, 1);
 
   const studentQuery = { isActive: true, isRemoved: { $ne: true } };
-  if (className) studentQuery.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
-  if (section) studentQuery.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
+  if (typeof className === 'string' && className.trim()) {
+    studentQuery.class = new RegExp(`^${escapeRegex(className.trim())}$`, 'i');
+  }
+  if (typeof section === 'string' && section.trim()) {
+    studentQuery.section = new RegExp(`^${escapeRegex(section.trim())}$`, 'i');
+  }
 
-  const paymentQueryToday = { receiptDate: { $gte: today } };
+  const matchedStudents = await Student.find(studentQuery).select('_id').lean();
+  const matchedStudentIds = matchedStudents.map(s => s._id);
+
   const paymentQueryMonth = { receiptDate: { $gte: startOfMonth } };
-
   if (className || section) {
-    const matchedStudents = await Student.find(studentQuery).select('_id').lean();
-    const matchedStudentIds = matchedStudents.map(s => s._id);
-    paymentQueryToday.student = { $in: matchedStudentIds };
     paymentQueryMonth.student = { $in: matchedStudentIds };
   }
 
   // Parallel database execution using MongoDB server-side aggregations for lightning-fast metrics
-  const [paymentStatsAgg, studentStatsFacet] = await Promise.all([
+  const [paymentStatsAgg, studentStatsFacet, pendingDuesAgg] = await Promise.all([
     FeePayment.aggregate([
       { $match: paymentQueryMonth },
       {
@@ -287,7 +466,6 @@ const getDashboardStats = asyncHandler(async (req, res) => {
               $group: {
                 _id: null,
                 totalStudents: { $sum: 1 },
-                totalPendingDues: { $sum: '$totalFee' },
                 transportStudents: {
                   $sum: { $cond: [{ $eq: ['$usesTransport', true] }, 1, 0] }
                 },
@@ -315,18 +493,43 @@ const getDashboardStats = asyncHandler(async (req, res) => {
           ]
         }
       }
+    ]),
+    FeeRecord.aggregate([
+      { $match: { student: { $in: matchedStudentIds }, isConfigured: true } },
+      {
+        $project: {
+          pending: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $ifNull: ['$amountDue', 0] },
+                  { $add: [{ $ifNull: ['$amountPaid', 0] }, { $ifNull: ['$compensationAmount', 0] }] }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        $group: {
+          _id: null,
+          totalPendingDues: { $sum: '$pending' }
+        }
+      }
     ])
   ]);
 
   const pStats = paymentStatsAgg[0] || {};
   const sMetrics = studentStatsFacet[0]?.metrics[0] || {};
   const recentAdmissions = studentStatsFacet[0]?.recentAdmissions || [];
+  const totalPendingDues = pendingDuesAgg[0]?.totalPendingDues || 0;
 
   const result = {
     totalTodayCollected: pStats.totalToday || 0,
     totalMonthCollected: pStats.totalMonth || 0,
     monthlyFeeCollected: pStats.totalMonth || 0,
-    totalPendingDues: sMetrics.totalPendingDues || 0,
+    totalPendingDues,
     totalStudents: sMetrics.totalStudents || 0,
     transportStudents: sMetrics.transportStudents || 0,
     studentsThisYear: sMetrics.studentsThisYear || 0,
@@ -355,7 +558,11 @@ const getDashboardStats = asyncHandler(async (req, res) => {
 const setMonthlyFeeConfig = asyncHandler(async (req, res) => {
   const { className, month, monthIndex, year, academicYear, amountDue } = req.body;
 
-  const numMonthIndex = (monthIndex !== undefined && monthIndex !== null) ? Number(monthIndex) : (MONTH_NAMES.indexOf(month) + 1);
+  const {
+    monthIndex: numMonthIndex,
+    academicYear: targetAcademicYear,
+    actualYear
+  } = resolveMonthContext({ month, monthIndex, year, academicYear });
 
   if (!className || !month || !numMonthIndex || !year || amountDue === undefined || amountDue === null) {
     res.status(400);
@@ -367,9 +574,6 @@ const setMonthlyFeeConfig = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error('Monthly fee amount cannot be negative');
   }
-
-  const targetAcademicYear = computeAcademicYear(month, year, academicYear);
-  const actualYear = getMonthYear(targetAcademicYear, numMonthIndex);
 
   // Upsert MonthlyFee configuration for class + month + year
   const config = await MonthlyFee.findOneAndUpdate(
@@ -386,30 +590,37 @@ const setMonthlyFeeConfig = asyncHandler(async (req, res) => {
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 
-  // Immediately active-generate/update FeeRecord entries for all active students in this class
+  // Generate missing FeeRecords and update only unpaid/uncompensated FeeRecords,
+  // preserving existing otherFees and carriedForwardFrom amounts.
   const activeStudents = await Student.find({
     class: className,
     isActive: true,
     isRemoved: { $ne: true }
   })
-    .select('_id class section tuitionFee usesTransport transportFee')
+    .select('_id class section usesTransport transportFee')
     .lean();
 
   if (activeStudents.length > 0) {
-    const ops = activeStudents.map((st) => {
-      const baseTuition = (st.tuitionFee > 0) ? st.tuitionFee : parsedAmount;
-      const transport = (st.usesTransport && st.transportFee > 0) ? st.transportFee : 0;
-      const studentFeeDue = baseTuition + transport;
+    const studentIds = activeStudents.map((st) => st._id);
+    const existingRecords = await FeeRecord.find({
+      student: { $in: studentIds },
+      academicYear: targetAcademicYear,
+      monthIndex: numMonthIndex
+    }).lean();
 
-      return {
-        updateOne: {
-          filter: {
-            student: st._id,
-            academicYear: targetAcademicYear,
-            monthIndex: numMonthIndex
-          },
-          update: {
-            $set: {
+    const recordByStudent = new Map(
+      existingRecords.map((rec) => [rec.student.toString(), rec])
+    );
+
+    const ops = [];
+    for (const st of activeStudents) {
+      const existing = recordByStudent.get(st._id.toString());
+      const stTransport = (st.usesTransport && st.transportFee > 0) ? st.transportFee : 0;
+
+      if (!existing) {
+        ops.push({
+          insertOne: {
+            document: {
               student: st._id,
               class: st.class,
               section: st.section,
@@ -418,26 +629,68 @@ const setMonthlyFeeConfig = asyncHandler(async (req, res) => {
               monthIndex: numMonthIndex,
               year: actualYear,
               isConfigured: true,
-              amountDue: studentFeeDue,
-              tuitionFee: baseTuition,
-              transportFee: transport
-            },
-            $setOnInsert: {
+              amountDue: parsedAmount + stTransport,
+              tuitionFee: parsedAmount,
+              transportFee: stTransport,
+              otherFee: 0,
+              otherFees: [],
               amountPaid: 0,
               payments: []
             }
-          },
-          upsert: true
-        }
-      };
-    });
+          }
+        });
+      } else if (
+        (Number(existing.amountPaid) || 0) === 0 &&
+        (Number(existing.compensationAmount) || 0) === 0 &&
+        (Number(existing.carriedForwardTo?.amount) || 0) === 0
+      ) {
+        const transport = (existing.transportFee > 0) ? existing.transportFee : stTransport;
+        const other = Number(existing.otherFee) || 0;
+        const carried = Number(existing.carriedForwardFrom?.amount) || 0;
 
-    await FeeRecord.bulkWrite(ops);
+        ops.push({
+          updateOne: {
+            filter: { _id: existing._id },
+            update: {
+              $set: {
+                class: st.class,
+                section: st.section,
+                month,
+                year: actualYear,
+                isConfigured: true,
+                tuitionFee: parsedAmount,
+                transportFee: transport,
+                amountDue: parsedAmount + transport + other + carried
+              }
+            }
+          }
+        });
+      } else {
+        ops.push({
+          updateOne: {
+            filter: { _id: existing._id },
+            update: {
+              $set: {
+                class: st.class,
+                section: st.section,
+                isConfigured: true
+              }
+            }
+          }
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      await FeeRecord.bulkWrite(ops);
+    }
   }
+
+  invalidateDashboardCache();
 
   res.status(200).json({
     success: true,
-    message: `Fee of ₹${parsedAmount} configured for Class ${className} (${month} ${year}). Synced ${activeStudents.length} student records.`,
+    message: `Fee of ₹${parsedAmount} configured for Class ${className} (${month} ${actualYear}). Synced ${activeStudents.length} student records.`,
     data: config
   });
 });
@@ -446,14 +699,22 @@ const setMonthlyFeeConfig = asyncHandler(async (req, res) => {
 // @route   GET /api/fees/monthly/config
 // @access  Private
 const getMonthlyFeeConfig = asyncHandler(async (req, res) => {
-  const { className, month, year } = req.query;
+  const { className, month, monthIndex, year, academicYear } = req.query;
 
-  if (!className || !month || !year) {
+  if (!className || !month || (!year && !academicYear)) {
     res.status(400);
-    throw new Error('Please provide className, month, and year');
+    throw new Error('Please provide className, month, and year or academicYear');
   }
 
-  const config = await MonthlyFee.findOne({ class: className, month, year: Number(year) });
+  const {
+    monthIndex: numMonthIndex,
+    academicYear: targetAcademicYear,
+    actualYear
+  } = resolveMonthContext({ month, monthIndex, year, academicYear });
+
+  const config =
+    await MonthlyFee.findOne({ class: className, academicYear: targetAcademicYear, monthIndex: numMonthIndex }) ||
+    await MonthlyFee.findOne({ class: className, month, year: actualYear });
 
   res.status(200).json({
     isConfigured: Boolean(config),
@@ -465,7 +726,7 @@ const getMonthlyFeeConfig = asyncHandler(async (req, res) => {
 // @route   GET /api/fees/monthly/class
 // @access  Private
 const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
-  const { className, section, month, monthIndex = 1, year = new Date().getFullYear(), academicYear } = req.query;
+  const { className, section, month, monthIndex, year = new Date().getFullYear(), academicYear } = req.query;
 
   if (!className || !month) {
     res.status(400);
@@ -477,14 +738,19 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
 
   const activeStudents = await Student.find(query)
     .sort({ firstName: 1 })
-    .select('firstName lastName serialNo rollNo class section tuitionFee usesTransport transportFee transportRoute')
+    .select('firstName lastName serialNo rollNo class section usesTransport transportFee transportRoute')
     .lean();
-  const numYear = Number(year);
-  const numMonthIndex = Number(monthIndex);
-  const targetYearStr = academicYear || `${numYear}-${numYear + 1}`;
 
-  // Check if MonthlyFee is configured for this class + month + year
-  const feeConfig = await MonthlyFee.findOne({ class: className, month, year: numYear }).lean();
+  const {
+    monthIndex: numMonthIndex,
+    academicYear: targetYearStr,
+    actualYear
+  } = resolveMonthContext({ month, monthIndex, year, academicYear });
+
+  // Check if MonthlyFee is configured for this class + academicYear + month
+  const feeConfig =
+    await MonthlyFee.findOne({ class: className, academicYear: targetYearStr, monthIndex: numMonthIndex }).lean() ||
+    await MonthlyFee.findOne({ class: className, month, year: actualYear }).lean();
 
   const studentIds = activeStudents.map(s => s._id);
   const existingRecords = await FeeRecord.find({
@@ -502,7 +768,7 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
 
     if (missingStudents.length > 0) {
       const ops = missingStudents.map(st => {
-        const baseTuition = (st.tuitionFee > 0) ? st.tuitionFee : feeConfig.amountDue;
+        const baseTuition = feeConfig.amountDue;
         const transport = (st.usesTransport && st.transportFee > 0) ? st.transportFee : 0;
         const studentFeeDue = baseTuition + transport;
         return {
@@ -516,8 +782,10 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
                 academicYear: targetYearStr,
                 month,
                 monthIndex: numMonthIndex,
-                year: numYear,
+                year: actualYear,
                 isConfigured: true,
+                tuitionFee: baseTuition,
+                transportFee: transport,
                 amountDue: studentFeeDue
               },
               $setOnInsert: { amountPaid: 0, payments: [] }
@@ -530,19 +798,53 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
     }
   }
 
-  // Refetch records
-  const allRecords = await FeeRecord.find({
-    student: { $in: studentIds },
-    academicYear: targetYearStr,
-    monthIndex: numMonthIndex
-  }).lean();
+  // Refetch current month records and (if monthIndex > 1) batch-fetch prior months for carry-forward options
+  const [startYStr, endYStr] = (targetYearStr || '').split('-');
+  const startYearNum = parseInt(startYStr, 10) || actualYear;
+  const endYearNum = parseInt(endYStr, 10) || (startYearNum + 1);
+
+  const [allRecords, priorRecords, priorConfigs] = await Promise.all([
+    FeeRecord.find({
+      student: { $in: studentIds },
+      academicYear: targetYearStr,
+      monthIndex: numMonthIndex
+    }).lean(),
+    numMonthIndex > 1
+      ? FeeRecord.find({
+          student: { $in: studentIds },
+          academicYear: targetYearStr,
+          monthIndex: { $lt: numMonthIndex }
+        }).lean()
+      : Promise.resolve([]),
+    numMonthIndex > 1
+      ? MonthlyFee.find({
+          class: className,
+          $or: [
+            { academicYear: targetYearStr, monthIndex: { $lt: numMonthIndex } },
+            { month: { $in: MONTH_NAMES.slice(0, numMonthIndex - 1) }, year: { $in: [startYearNum, endYearNum] } }
+          ]
+        }).lean()
+      : Promise.resolve([])
+  ]);
 
   const updatedRecordMap = new Map();
   allRecords.forEach(r => updatedRecordMap.set(r.student.toString(), r));
 
+  const priorRecordMap = new Map();
+  priorRecords.forEach(r => priorRecordMap.set(`${r.student.toString()}_${r.monthIndex}`, r));
+
+  const priorConfigMap = new Map();
+  priorConfigs.forEach(c => {
+    priorConfigMap.set(`${c.month}_${c.year}`, c);
+    if (c.academicYear === targetYearStr && c.monthIndex) {
+      priorConfigMap.set(`idx_${c.monthIndex}`, c);
+    }
+  });
+
   let paidCount = 0;
   let partialCount = 0;
   let dueCount = 0;
+  let carriedCount = 0;
   let notSetCount = 0;
 
   const roster = activeStudents.map(st => {
@@ -550,43 +852,74 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
     let isConfigured = false;
     let amountDue = 0;
 
+    const stTransport = (st.usesTransport && st.transportFee > 0) ? st.transportFee : 0;
+
     if (rec && rec.isConfigured) {
       isConfigured = true;
       amountDue = rec.amountDue;
     } else if (feeConfig) {
       isConfigured = true;
-      amountDue = feeConfig.amountDue;
+      amountDue = feeConfig.amountDue + stTransport;
     }
 
-    const amountPaid = rec ? rec.amountPaid : 0;
-    let status = 'Not Set';
+    const {
+      amountPaid,
+      compensationAmount,
+      compensationRemark,
+      carriedOut,
+      effectiveSettled,
+      status,
+      paymentsList,
+      tuitionPaid,
+      transportPaid,
+      otherPaid,
+      carriedPaid
+    } = extractPaidAndStatus(rec, isConfigured, amountDue);
 
-    if (isConfigured) {
-      if (amountDue === 0 || amountPaid >= amountDue) {
-        status = 'Paid';
-        paidCount++;
-      } else if (amountPaid === 0) {
-        status = 'Due';
-        dueCount++;
-      } else {
-        status = 'Partial';
-        partialCount++;
-      }
-    } else {
-      notSetCount++;
-    }
+    if (status === 'Carried') carriedCount++;
+    else if (status === 'Paid') paidCount++;
+    else if (status === 'Due') dueCount++;
+    else if (status === 'Partial') partialCount++;
+    else notSetCount++;
 
-    const stTransport = (st.usesTransport && st.transportFee > 0) ? st.transportFee : 0;
     const transport = (rec && rec.transportFee !== undefined && rec.transportFee !== null && rec.transportFee > 0)
       ? rec.transportFee
-      : stTransport;
+      : (rec && rec.tuitionFee !== undefined && rec.transportFee === 0 ? 0 : stTransport);
 
     const other = rec ? (rec.otherFee || 0) : 0;
     const otherType = rec ? (rec.otherFeeType || '') : '';
+    const carriedAmt = rec ? (rec.carriedForwardFrom?.amount || 0) : 0;
 
     const baseTuition = (rec && rec.tuitionFee !== undefined && rec.tuitionFee !== null && rec.tuitionFee > 0)
       ? rec.tuitionFee
-      : Math.max(0, amountDue - transport - other);
+      : Math.max(0, amountDue + carriedOut - carriedAmt - transport - other);
+
+    const priorUnpaidMonths = [];
+    for (let idx = 1; idx < numMonthIndex; idx++) {
+      const mName = MONTH_NAMES[idx - 1];
+      const mYear = getMonthYear(targetYearStr, idx);
+      const pRec = priorRecordMap.get(`${st._id.toString()}_${idx}`);
+      const pCfg = priorConfigMap.get(`idx_${idx}`) || priorConfigMap.get(`${mName}_${mYear}`);
+
+      let unpaidAmount = 0;
+      if (pRec && pRec.isConfigured) {
+        unpaidAmount = Math.max(
+          0,
+          (Number(pRec.amountDue) || 0) - ((Number(pRec.amountPaid) || 0) + (Number(pRec.compensationAmount) || 0))
+        );
+      } else if (pCfg) {
+        unpaidAmount = (Number(pCfg.amountDue) || 0) + stTransport;
+      }
+
+      if (unpaidAmount > 0) {
+        priorUnpaidMonths.push({
+          monthIndex: idx,
+          month: mName,
+          year: mYear,
+          unpaidAmount
+        });
+      }
+    }
 
     return {
       feeRecordId: rec ? rec._id : null,
@@ -610,22 +943,27 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
       otherFeeType: otherType,
       otherFees: rec ? (rec.otherFees || []) : [],
       amountPaid,
-      balance: Math.max(0, amountDue - amountPaid),
+      tuitionPaid,
+      transportPaid,
+      otherPaid,
+      carriedPaid,
+      compensationAmount,
+      compensationRemark,
+      balance: Math.max(0, amountDue - effectiveSettled),
       status,
-      payments: rec ? rec.payments : [],
+      payments: paymentsList,
       carriedForwardFrom: rec ? rec.carriedForwardFrom : undefined,
       carriedForwardTo: rec ? rec.carriedForwardTo : undefined,
-      carriedNote: rec ? rec.carriedNote : ''
+      carriedNote: rec ? rec.carriedNote : '',
+      priorUnpaidMonths
     };
   });
-
-  // Invalidate in-memory dashboard cache
-  dashboardCache = { data: null, expiresAt: 0 };
 
   res.status(200).json({
     isConfigured: Boolean(feeConfig || roster.some(r => r.isConfigured)),
     month,
-    year: numYear,
+    year: actualYear,
+    academicYear: targetYearStr,
     class: className,
     section: section || 'All',
     configAmount: feeConfig ? feeConfig.amountDue : 0,
@@ -634,6 +972,7 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
       paidCount,
       partialCount,
       dueCount,
+      carriedCount,
       notSetCount
     },
     students: roster
@@ -653,7 +992,7 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
     throw new Error('Student not found');
   }
 
-  const targetYear = academicYear || student.academicYear || `${new Date().getFullYear()}-${new Date().getFullYear() + 1}`;
+  const targetYear = academicYear || student.academicYear || getCurrentAcademicYear();
   const years = (targetYear || '').split('-');
   const startYear = parseInt(years[0], 10) || new Date().getFullYear();
   const endYear = parseInt(years[1], 10) || (startYear + 1);
@@ -666,7 +1005,10 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
     }).lean(),
     MonthlyFee.find({
       class: student.class,
-      year: { $in: [startYear, endYear] }
+      $or: [
+        { academicYear: targetYear },
+        { year: { $in: [startYear, endYear] } }
+      ]
     }).lean()
   ]);
 
@@ -674,7 +1016,12 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
   existingRecords.forEach(r => recordMap.set(r.monthIndex, r));
 
   const configMap = new Map();
-  monthlyConfigs.forEach(c => configMap.set(`${c.month}_${c.year}`, c));
+  monthlyConfigs.forEach(c => {
+    configMap.set(`${c.month}_${c.year}`, c);
+    if (c.academicYear === targetYear && c.monthIndex) {
+      configMap.set(`idx_${c.monthIndex}`, c);
+    }
+  });
 
   const monthlyMatrix = [];
 
@@ -684,7 +1031,7 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
     const year = getMonthYear(targetYear, monthIndex);
 
     // Fast O(1) in-memory lookup instead of DB query inside loop
-    const feeConfig = configMap.get(`${monthName}_${year}`);
+    const feeConfig = configMap.get(`idx_${monthIndex}`) || configMap.get(`${monthName}_${year}`);
     let rec = recordMap.get(monthIndex);
 
     let isConfigured = false;
@@ -701,36 +1048,37 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
       amountDue = rec.amountDue;
       transportFee = (rec.transportFee !== undefined && rec.transportFee !== null && rec.transportFee > 0)
         ? rec.transportFee
-        : stTransport;
+        : (rec.tuitionFee !== undefined && rec.transportFee === 0 ? 0 : stTransport);
       otherFee = rec.otherFee || 0;
       otherFeeType = rec.otherFeeType || '';
+      const carriedAmt = rec.carriedForwardFrom?.amount || 0;
+      const carriedOutAmt = rec.carriedForwardTo?.amount || 0;
       tuitionFee = (rec.tuitionFee !== undefined && rec.tuitionFee !== null && rec.tuitionFee > 0)
         ? rec.tuitionFee
-        : Math.max(0, amountDue - transportFee - otherFee);
+        : Math.max(0, amountDue + carriedOutAmt - carriedAmt - transportFee - otherFee);
     } else if (feeConfig) {
       isConfigured = true;
-      const baseTuition = (student.tuitionFee > 0) ? student.tuitionFee : feeConfig.amountDue;
       transportFee = stTransport;
-      tuitionFee = baseTuition;
+      tuitionFee = feeConfig.amountDue;
       otherFee = 0;
       otherFeeType = '';
       amountDue = tuitionFee + transportFee;
     }
 
-    const amountPaid = rec ? rec.amountPaid : 0;
-    const compensationAmount = rec ? (rec.compensationAmount || 0) : 0;
-    const compensationRemark = rec ? (rec.compensationRemark || '') : '';
-    let status = 'Not Set';
+    const {
+      amountPaid,
+      compensationAmount,
+      compensationRemark,
+      status,
+      paymentsList,
+      tuitionPaid,
+      transportPaid,
+      otherPaid,
+      carriedPaid
+    } = extractPaidAndStatus(rec, isConfigured, amountDue);
 
-    if (isConfigured) {
-      const effectiveSettled = amountPaid + compensationAmount;
-      if (amountDue === 0 || effectiveSettled >= amountDue) status = 'Paid';
-      else if (effectiveSettled === 0) status = 'Due';
-      else status = 'Partial';
-    } else {
-      isConfigured = false;
+    if (!isConfigured) {
       amountDue = 0;
-      status = 'Not Set';
     }
 
     monthlyMatrix.push({
@@ -745,10 +1093,14 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
       otherFeeType,
       otherFees: rec ? (rec.otherFees || []) : [],
       amountPaid,
+      tuitionPaid,
+      transportPaid,
+      otherPaid,
+      carriedPaid,
       compensationAmount,
       compensationRemark,
       status,
-      payments: rec ? rec.payments : [],
+      payments: paymentsList,
       carriedForwardFrom: rec ? rec.carriedForwardFrom : undefined,
       carriedForwardTo: rec ? rec.carriedForwardTo : undefined,
       carriedNote: rec ? rec.carriedNote : ''
@@ -767,13 +1119,47 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
 // @access  Private
 const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
   const {
-    studentId, month, year, amount, paymentMode, remark, carryForwardPreviousDue,
+    studentId, month, year, amount, paymentMode, remark,
+    carryForwardPreviousDue, carryForwardMonths,
     tuitionPaid, transportPaid, otherPaid, carriedPaid, otherFeesPaid,
     compensationAmount, compensationRemark, compensationAuthority
   } = req.body;
 
-  const parsedAmount = Number(amount) || 0;
-  const parsedComp = (month === 'March' && compensationAmount) ? Number(compensationAmount) || 0 : 0;
+  const parsedAmount = amount !== undefined && amount !== null && amount !== '' ? Number(amount) : 0;
+  const rawComp = compensationAmount !== undefined && compensationAmount !== null && compensationAmount !== ''
+    ? Number(compensationAmount)
+    : 0;
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || !Number.isFinite(rawComp) || rawComp < 0) {
+    res.status(400);
+    throw new Error('Payment and compensation amounts must be non-negative numbers');
+  }
+
+  for (const [label, rawVal] of [
+    ['tuitionPaid', tuitionPaid],
+    ['transportPaid', transportPaid],
+    ['otherPaid', otherPaid],
+    ['carriedPaid', carriedPaid]
+  ]) {
+    if (rawVal !== undefined && rawVal !== null && rawVal !== '') {
+      const n = Number(rawVal);
+      if (!Number.isFinite(n) || n < 0) {
+        res.status(400);
+        throw new Error(`${label} must be a non-negative number`);
+      }
+    }
+  }
+
+  if (otherFeesPaid !== undefined && Array.isArray(otherFeesPaid)) {
+    for (const item of otherFeesPaid) {
+      const n = Number(item?.paid);
+      if (item?.paid !== undefined && (!Number.isFinite(n) || n < 0)) {
+        res.status(400);
+        throw new Error('Other fee paid amounts must be non-negative numbers');
+      }
+    }
+  }
+
+  const parsedComp = month === 'March' ? rawComp : 0;
 
   if (!studentId || !month || !year || (parsedAmount <= 0 && parsedComp <= 0)) {
     res.status(400);
@@ -788,296 +1174,487 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
 
   const numYear = Number(year);
   const paymentAmount = parsedAmount;
-  const monthIndex = MONTH_NAMES.indexOf(month) + 1;
-  const targetYear = computeAcademicYear(month, numYear, req.body.academicYear);
-  const actualYear = getMonthYear(targetYear, monthIndex);
-
-  // Validation: Check if MonthlyFee or individual FeeRecord has been configured
-  const feeConfig = await MonthlyFee.findOne({
-    class: student.class,
+  const {
+    monthIndex,
     academicYear: targetYear,
-    monthIndex
-  }) || await MonthlyFee.findOne({
-    class: student.class,
-    month,
-    year: actualYear
-  });
+    actualYear
+  } = resolveMonthContext({ month, year: numYear, academicYear: req.body.academicYear });
 
-  let record = await FeeRecord.findOne({
-    student: studentId,
-    academicYear: targetYear,
-    monthIndex
-  }) || await FeeRecord.findOne({
-    student: studentId,
-    month,
-    year: actualYear
-  });
+  const { record, feePayment, compAmount } = await runWithOptionalTransaction(async (session) => {
+    const withSession = (q) => (session ? q.session(session) : q);
 
-  if (!feeConfig && (!record || !record.isConfigured)) {
-    res.status(400);
-    throw new Error(`Fee for Class ${student.class} (${month} ${actualYear}) has not been configured by admin yet.`);
-  }
-
-  if (!record) {
-    const studentFeeDue = feeConfig ? feeConfig.amountDue : 0;
-
-    record = await FeeRecord.create({
-      student: studentId,
+    // Validation: Check if MonthlyFee or individual FeeRecord has been configured
+    const feeConfig = await withSession(MonthlyFee.findOne({
       class: student.class,
-      section: student.section,
       academicYear: targetYear,
+      monthIndex
+    })) || await withSession(MonthlyFee.findOne({
+      class: student.class,
       month,
-      monthIndex,
-      year: actualYear,
-      isConfigured: true,
-      amountDue: studentFeeDue,
-      amountPaid: 0,
-      payments: []
-    });
-  }
+      year: actualYear
+    }));
 
-  // Handle optional Carry Forward of previous month's partial due
-  if (carryForwardPreviousDue && monthIndex > 1) {
-    const prevRecord = await FeeRecord.findOne({
+    let record = await withSession(FeeRecord.findOne({
       student: studentId,
       academicYear: targetYear,
-      monthIndex: monthIndex - 1
+      monthIndex
+    })) || await withSession(FeeRecord.findOne({
+      student: studentId,
+      month,
+      year: actualYear
+    }));
+
+    if (!feeConfig && (!record || !record.isConfigured)) {
+      res.status(400);
+      throw new Error(`Fee for Class ${student.class} (${month} ${actualYear}) has not been configured by admin yet.`);
+    }
+
+    const stTransport = (student.usesTransport && student.transportFee > 0) ? student.transportFee : 0;
+
+    if (!record) {
+      const baseTuition = feeConfig ? feeConfig.amountDue : 0;
+      record = new FeeRecord({
+        student: studentId,
+        class: student.class,
+        section: student.section,
+        academicYear: targetYear,
+        month,
+        monthIndex,
+        year: actualYear,
+        isConfigured: true,
+        tuitionFee: baseTuition,
+        transportFee: stTransport,
+        amountDue: baseTuition + stTransport,
+        otherFee: 0,
+        otherFees: [],
+        amountPaid: 0,
+        payments: []
+      });
+    }
+
+    // Handle optional Carry Forward from one or more prior unpaid months (defer writes until validations pass)
+    let targetCarryIndices = [];
+    if (Array.isArray(carryForwardMonths) && carryForwardMonths.length > 0) {
+      const resolvedSet = new Set();
+      carryForwardMonths.forEach((entry) => {
+        const idx = typeof entry === 'number' || /^\d+$/.test(String(entry))
+          ? Number(entry)
+          : (MONTH_NAMES.indexOf(String(entry).trim()) + 1);
+        if (idx >= 1 && idx < monthIndex) {
+          resolvedSet.add(idx);
+        }
+      });
+      targetCarryIndices = Array.from(resolvedSet).sort((a, b) => a - b);
+    } else if (carryForwardPreviousDue && monthIndex > 1) {
+      targetCarryIndices = [monthIndex - 1];
+    }
+
+    const prevRecordsToSave = [];
+    if (targetCarryIndices.length > 0) {
+      let totalNewlyCarried = 0;
+      const newlyCarriedMonthNames = [];
+
+      for (const prevMonthIndex of targetCarryIndices) {
+        const prevMonthName = MONTH_NAMES[prevMonthIndex - 1];
+        const prevActualYear = getMonthYear(targetYear, prevMonthIndex);
+
+        let prevRecord = await withSession(FeeRecord.findOne({
+          student: studentId,
+          academicYear: targetYear,
+          monthIndex: prevMonthIndex
+        }));
+
+        if (!prevRecord) {
+          const prevFeeConfig = await withSession(MonthlyFee.findOne({
+            class: student.class,
+            academicYear: targetYear,
+            monthIndex: prevMonthIndex
+          })) || await withSession(MonthlyFee.findOne({
+            class: student.class,
+            month: prevMonthName,
+            year: prevActualYear
+          }));
+
+          if (prevFeeConfig) {
+            prevRecord = new FeeRecord({
+              student: studentId,
+              class: student.class,
+              section: student.section,
+              academicYear: targetYear,
+              month: prevMonthName,
+              monthIndex: prevMonthIndex,
+              year: prevActualYear,
+              isConfigured: true,
+              tuitionFee: prevFeeConfig.amountDue,
+              transportFee: stTransport,
+              amountDue: prevFeeConfig.amountDue + stTransport,
+              otherFee: 0,
+              otherFees: [],
+              amountPaid: 0,
+              payments: []
+            });
+          }
+        }
+
+        if (prevRecord) {
+          const prevSettled = (Number(prevRecord.amountPaid) || 0) + (Number(prevRecord.compensationAmount) || 0);
+          const carriedAmount = Math.max(0, (Number(prevRecord.amountDue) || 0) - prevSettled);
+
+          if (carriedAmount > 0) {
+            totalNewlyCarried += carriedAmount;
+            newlyCarriedMonthNames.push(prevRecord.month);
+
+            prevRecord.carriedForwardTo = {
+              month,
+              year: actualYear,
+              amount: (Number(prevRecord.carriedForwardTo?.amount) || 0) + carriedAmount,
+              carriedAt: new Date()
+            };
+            prevRecord.amountDue = prevSettled;
+            prevRecordsToSave.push(prevRecord);
+          }
+        }
+      }
+
+      if (totalNewlyCarried > 0) {
+        const existingCarriedAmount = Number(record.carriedForwardFrom?.amount) || 0;
+        const existingMonths = (record.carriedForwardFrom?.month || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean);
+        const mergedMonths = [...existingMonths];
+        newlyCarriedMonthNames.forEach((mName) => {
+          if (!mergedMonths.includes(mName)) mergedMonths.push(mName);
+        });
+
+        record.amountDue += totalNewlyCarried;
+        record.carriedForwardFrom = {
+          month: mergedMonths.join(', '),
+          year: actualYear,
+          amount: existingCarriedAmount + totalNewlyCarried
+        };
+      }
+    }
+
+    const priorAmountPaid = Number(record.amountPaid) || 0;
+    const priorComp = Number(record.compensationAmount) || 0;
+    const priorSettled = priorAmountPaid + priorComp;
+    const openingDues = Math.max(0, record.amountDue - priorSettled);
+
+    const recTransport = (record.transportFee !== undefined && record.transportFee !== null && record.transportFee > 0)
+      ? record.transportFee
+      : (record.tuitionFee !== undefined && record.transportFee === 0 ? 0 : stTransport);
+    const recOther = Number(record.otherFee) || 0;
+    const recOtherType = record.otherFeeType || 'Other Fee';
+    const recCarried = Number(record.carriedForwardFrom?.amount) || 0;
+    const recTuition = (record.tuitionFee !== undefined && record.tuitionFee !== null && record.tuitionFee > 0)
+      ? record.tuitionFee
+      : Math.max(0, record.amountDue - recCarried - recTransport - recOther);
+
+    const carriedNoteStr = recCarried > 0
+      ? `Includes ₹${recCarried} carried forward from ${record.carriedForwardFrom?.month} ${record.carriedForwardFrom?.year || actualYear}`
+      : '';
+
+    // Compute remaining unpaid dues per category BEFORE this payment
+    let priorPaidCarried = Number(record.carriedPaid) || 0;
+    let priorPaidTuition = Number(record.tuitionPaid) || 0;
+    let priorPaidTransport = Number(record.transportPaid) || 0;
+    let priorPaidOther = Number(record.otherPaid) || 0;
+
+    if ((priorPaidCarried + priorPaidTuition + priorPaidTransport + priorPaidOther) === 0 && priorAmountPaid > 0) {
+      let remLegacy = priorAmountPaid;
+      priorPaidCarried = Math.min(remLegacy, recCarried);
+      remLegacy = Math.max(0, remLegacy - priorPaidCarried);
+      priorPaidTuition = Math.min(remLegacy, recTuition);
+      remLegacy = Math.max(0, remLegacy - priorPaidTuition);
+      priorPaidTransport = Math.min(remLegacy, recTransport);
+      remLegacy = Math.max(0, remLegacy - priorPaidTransport);
+      priorPaidOther = Math.min(remLegacy, recOther);
+    }
+
+    // Allocate prior compensation in order: Tuition -> Transport -> Other -> Carried
+    let remPriorComp = priorComp;
+    const priorCompTuition = Math.min(remPriorComp, Math.max(0, recTuition - priorPaidTuition));
+    remPriorComp = Math.max(0, remPriorComp - priorCompTuition);
+    const priorCompTransport = Math.min(remPriorComp, Math.max(0, recTransport - priorPaidTransport));
+    remPriorComp = Math.max(0, remPriorComp - priorCompTransport);
+    const priorCompOther = Math.min(remPriorComp, Math.max(0, recOther - priorPaidOther));
+    remPriorComp = Math.max(0, remPriorComp - priorCompOther);
+    const priorCompCarried = Math.min(remPriorComp, Math.max(0, recCarried - priorPaidCarried));
+
+    const carriedDues = Math.max(0, recCarried - priorPaidCarried - priorCompCarried);
+    const tuitionDues = Math.max(0, recTuition - priorPaidTuition - priorCompTuition);
+    const transportDues = Math.max(0, recTransport - priorPaidTransport - priorCompTransport);
+    const otherDues = Math.max(0, recOther - priorPaidOther - priorCompOther);
+
+    // Calculate received amounts for THIS payment per category
+    let remPayment = paymentAmount;
+
+    const carriedReceived = (carriedPaid !== undefined && carriedPaid !== null)
+      ? Math.max(0, Number(carriedPaid) || 0)
+      : Math.min(remPayment, carriedDues);
+    remPayment = Math.max(0, remPayment - carriedReceived);
+
+    const tuitionReceived = (tuitionPaid !== undefined && tuitionPaid !== null)
+      ? Math.max(0, Number(tuitionPaid) || 0)
+      : Math.min(remPayment, tuitionDues);
+    remPayment = Math.max(0, remPayment - tuitionReceived);
+
+    const transportReceived = (transportPaid !== undefined && transportPaid !== null)
+      ? Math.max(0, Number(transportPaid) || 0)
+      : Math.min(remPayment, transportDues);
+    remPayment = Math.max(0, remPayment - transportReceived);
+
+    const incomingOtherPaidMap = new Map();
+    if (otherFeesPaid !== undefined && Array.isArray(otherFeesPaid)) {
+      otherFeesPaid.forEach((item) => {
+        const cat = (item.category || '').trim();
+        if (cat) {
+          incomingOtherPaidMap.set(cat, (incomingOtherPaidMap.get(cat) || 0) + Math.max(0, Number(item.paid) || 0));
+        }
+      });
+    }
+
+    let otherReceived = 0;
+    if (otherFeesPaid !== undefined && Array.isArray(otherFeesPaid)) {
+      otherReceived = Array.from(incomingOtherPaidMap.values()).reduce((sum, val) => sum + val, 0);
+    } else {
+      otherReceived = (otherPaid !== undefined && otherPaid !== null)
+        ? Math.max(0, Number(otherPaid) || 0)
+        : Math.min(remPayment, otherDues);
+    }
+
+    const hasExplicitBreakdown =
+      carriedPaid !== undefined ||
+      tuitionPaid !== undefined ||
+      transportPaid !== undefined ||
+      otherPaid !== undefined ||
+      (otherFeesPaid !== undefined && Array.isArray(otherFeesPaid));
+
+    if (hasExplicitBreakdown) {
+      const breakdownTotal = carriedReceived + tuitionReceived + transportReceived + otherReceived;
+      if (Math.abs(breakdownTotal - paymentAmount) > 0.01) {
+        res.status(400);
+        throw new Error('Category payment breakdown must sum to the total payment amount.');
+      }
+    }
+
+    // Track per-otherFee opening dues, payment received, and remaining balance
+    let remOtherForGreedy = otherReceived;
+    let remPriorOtherSettled = priorPaidOther + priorCompOther;
+    const paymentOtherFees = [];
+
+    if (record.otherFees && record.otherFees.length > 0) {
+      const hasExplicitItemPaid = record.otherFees.some(f => (Number(f.paid) || 0) > 0);
+      const hasExplicitIncomingOther = otherFeesPaid !== undefined && Array.isArray(otherFeesPaid);
+
+      record.otherFees = record.otherFees.map(fee => {
+        const feeAmount = Number(fee.amount) || 0;
+        const catKey = (fee.category || '').trim();
+        const explicitPrevPaid = Number(fee.paid) || 0;
+        const prevSettledItem = hasExplicitItemPaid
+          ? Math.min(feeAmount, explicitPrevPaid)
+          : Math.min(feeAmount, remPriorOtherSettled);
+        if (!hasExplicitItemPaid) {
+          remPriorOtherSettled = Math.max(0, remPriorOtherSettled - prevSettledItem);
+        }
+        const itemOpeningDues = Math.max(0, feeAmount - prevSettledItem);
+
+        let paidThisTime = 0;
+        if (hasExplicitIncomingOther) {
+          paidThisTime = incomingOtherPaidMap.get(catKey) || 0;
+          incomingOtherPaidMap.set(catKey, 0); // Prevent double-counting duplicate category rows
+        } else {
+          paidThisTime = Math.min(remOtherForGreedy, itemOpeningDues);
+          remOtherForGreedy = Math.max(0, remOtherForGreedy - paidThisTime);
+        }
+        fee.paid = explicitPrevPaid + paidThisTime;
+
+        paymentOtherFees.push({
+          category: fee.category,
+          amount: feeAmount,
+          openingDues: itemOpeningDues,
+          paid: paidThisTime
+        });
+
+        return fee;
+      });
+
+      if (!hasExplicitIncomingOther && remOtherForGreedy > 0 && paymentOtherFees.length > 0) {
+        paymentOtherFees[paymentOtherFees.length - 1].paid += remOtherForGreedy;
+        const lastCategory = paymentOtherFees[paymentOtherFees.length - 1].category;
+        const recFee = record.otherFees.find(of => of.category === lastCategory);
+        if (recFee) recFee.paid += remOtherForGreedy;
+      }
+    } else if (otherDues > 0 || otherReceived > 0) {
+      paymentOtherFees.push({
+        category: recOtherType,
+        amount: recOther,
+        openingDues: otherDues,
+        paid: otherReceived
+      });
+    }
+
+    const compAmount = (month === 'March' && parsedComp > 0) ? parsedComp : 0;
+    const compRemark = (month === 'March' && compAmount > 0)
+      ? (compensationRemark || compensationAuthority || '').trim()
+      : '';
+
+    // Allocate THIS compensation across remaining category balances: Tuition -> Transport -> Other -> Carried
+    let remThisComp = compAmount;
+    const compTuition = Math.min(remThisComp, Math.max(0, tuitionDues - tuitionReceived));
+    remThisComp = Math.max(0, remThisComp - compTuition);
+    const compTransport = Math.min(remThisComp, Math.max(0, transportDues - transportReceived));
+    remThisComp = Math.max(0, remThisComp - compTransport);
+    const compOther = Math.min(remThisComp, Math.max(0, otherDues - otherReceived));
+    remThisComp = Math.max(0, remThisComp - compOther);
+    const compCarried = Math.min(remThisComp, Math.max(0, carriedDues - carriedReceived));
+
+    const receiptNo = await generateReceiptNo(targetYear);
+
+    record.payments.push({
+      amount: paymentAmount,
+      paymentMode: paymentMode || 'Cash',
+      receiptNo,
+      date: new Date(),
+      remark: remark || `Monthly Fee for ${month}`,
+      tuitionFee: recTuition,
+      transportFee: recTransport,
+      otherFee: recOther,
+      otherFeeType: recOtherType,
+      otherFees: paymentOtherFees.map(({ category, amount: amt, paid }) => ({ category, amount: amt, paid })),
+      carriedForwardFrom: record.carriedForwardFrom?.amount > 0 ? record.carriedForwardFrom : undefined,
+      carriedNote: carriedNoteStr,
+      tuitionPaid: tuitionReceived,
+      transportPaid: transportReceived,
+      otherPaid: otherReceived,
+      carriedPaid: carriedReceived,
+      compensationAmount: compAmount,
+      compensationRemark: compRemark
     });
 
-    if (prevRecord && prevRecord.amountDue > prevRecord.amountPaid) {
-      const carriedAmount = prevRecord.amountDue - prevRecord.amountPaid;
+    record.amountPaid += paymentAmount;
+    record.tuitionPaid = priorPaidTuition + tuitionReceived;
+    record.transportPaid = priorPaidTransport + transportReceived;
+    record.otherPaid = priorPaidOther + otherReceived;
+    record.carriedPaid = priorPaidCarried + carriedReceived;
+    if (compAmount > 0) {
+      record.compensationAmount = priorComp + compAmount;
+      record.compensationRemark = compRemark;
+    }
 
-      record.amountDue += carriedAmount;
-      record.carriedForwardFrom = {
-        month: prevRecord.month,
-        year: prevRecord.year,
-        amount: carriedAmount
-      };
+    for (const prevRec of prevRecordsToSave) {
+      await prevRec.save(session ? { session } : undefined);
+    }
+    await record.save(session ? { session } : undefined);
 
-      prevRecord.carriedForwardTo = {
+    const closingBalance = Math.max(0, record.amountDue - (record.amountPaid + (record.compensationAmount || 0)));
+
+    const carriedBalance = Math.max(0, carriedDues - carriedReceived - compCarried);
+    const tuitionBalance = Math.max(0, tuitionDues - tuitionReceived - compTuition);
+    const transportBalance = Math.max(0, transportDues - transportReceived - compTransport);
+
+    const feeItems = [];
+
+    if (tuitionDues > 0 || tuitionReceived > 0) {
+      feeItems.push({
+        particular: `Tuition Fee - ${month} ${actualYear}`,
+        dueDate: new Date(),
+        dues: tuitionDues,
+        received: tuitionReceived,
+        balance: tuitionBalance
+      });
+    }
+
+    if (transportDues > 0 || transportReceived > 0) {
+      feeItems.push({
+        particular: `Transport Fee (${student.transportRoute || 'School Bus'}) - ${month} ${actualYear}`,
+        dueDate: new Date(),
+        dues: transportDues,
+        received: transportReceived,
+        balance: transportBalance
+      });
+    }
+
+    let remCompOther = compOther;
+    paymentOtherFees.forEach(fee => {
+      const feeDues = fee.openingDues !== undefined ? fee.openingDues : (fee.amount || 0);
+      const feeReceived = fee.paid || 0;
+      const itemComp = Math.min(remCompOther, Math.max(0, feeDues - feeReceived));
+      remCompOther = Math.max(0, remCompOther - itemComp);
+      const feeBalance = Math.max(0, feeDues - feeReceived - itemComp);
+
+      if (feeDues > 0 || feeReceived > 0) {
+        feeItems.push({
+          particular: `${fee.category} - ${month} ${actualYear}`,
+          dueDate: new Date(),
+          dues: feeDues,
+          received: feeReceived,
+          balance: feeBalance
+        });
+      }
+    });
+
+    if (carriedDues > 0 || carriedReceived > 0) {
+      feeItems.push({
+        particular: `Previous month due (carried forward from ${record.carriedForwardFrom?.month}) - ${month} ${actualYear}`,
+        dueDate: new Date(),
+        dues: carriedDues,
+        received: carriedReceived,
+        balance: carriedBalance
+      });
+    }
+
+    if (feeItems.length === 0) {
+      feeItems.push({
+        particular: `Monthly Fee - ${month} ${actualYear}`,
+        dueDate: new Date(),
+        dues: openingDues,
+        received: paymentAmount,
+        balance: closingBalance
+      });
+    }
+
+    // Synchronize receipt in FeePayment collection with accurate Opening Dues & Closing Balance
+    const [createdPayment] = await FeePayment.create(
+      [{
+        student: studentId,
+        receiptNo,
+        receiptDate: new Date(),
+        academicYear: targetYear,
         month,
         year: actualYear,
-        amount: carriedAmount,
-        carriedAt: new Date()
-      };
-      prevRecord.amountDue = prevRecord.amountPaid;
-      await prevRecord.save();
-    }
-  }
+        tuitionFee: recTuition,
+        transportFee: recTransport,
+        otherFee: recOther,
+        otherFeeType: recOtherType,
+        otherFees: record.otherFees || [],
+        carriedForwardFrom: record.carriedForwardFrom?.amount > 0 ? record.carriedForwardFrom : undefined,
+        carriedNote: carriedNoteStr,
+        feeItems,
+        totalDues: openingDues,
+        totalReceived: paymentAmount,
+        totalBalance: closingBalance,
+        compensationAmount: compAmount,
+        compensationRemark: compRemark,
+        paymentMode: paymentMode || 'Cash',
+        remark: remark || `Monthly Fee payment for ${month}`,
+        collectedBy: req.admin._id
+      }],
+      session ? { session } : undefined
+    );
 
-  const receiptNo = await generateReceiptNo(targetYear);
-
-  const priorAmountPaid = Number(record.amountPaid) || 0;
-  const openingDues = Math.max(0, record.amountDue - priorAmountPaid);
-
-  const stTransport = (student.usesTransport && student.transportFee > 0) ? student.transportFee : 0;
-  const recTransport = (record.transportFee !== undefined && record.transportFee !== null && record.transportFee > 0)
-    ? record.transportFee
-    : stTransport;
-  const recOther = record.otherFee || 0;
-  const recOtherType = record.otherFeeType || 'Other Fee';
-  const recCarried = record.carriedForwardFrom?.amount || 0;
-
-  const baseTuition = (record.tuitionFee !== undefined && record.tuitionFee !== null && record.tuitionFee > 0)
-    ? record.tuitionFee
-    : Math.max(0, record.amountDue - recCarried - recTransport - recOther);
-
-  const recTuition = baseTuition > 0 ? baseTuition : Math.max(0, record.amountDue - recCarried - recTransport - recOther);
-
-  const carriedNoteStr = recCarried > 0
-    ? `Includes ₹${recCarried} carried forward from ${record.carriedForwardFrom?.month} ${record.carriedForwardFrom?.year || actualYear}`
-    : '';
-
-  // Calculate received amounts per category
-  let remPayment = paymentAmount;
-
-  let carriedDues = recCarried;
-  let carriedReceived = (carriedPaid !== undefined && carriedPaid !== null) ? Number(carriedPaid) : Math.min(remPayment, carriedDues);
-  remPayment = Math.max(0, remPayment - carriedReceived);
-
-  let tuitionDues = recTuition;
-  let tuitionReceived = (tuitionPaid !== undefined && tuitionPaid !== null) ? Number(tuitionPaid) : Math.min(remPayment, tuitionDues);
-  remPayment = Math.max(0, remPayment - tuitionReceived);
-
-  let transportDues = recTransport;
-  let transportReceived = (transportPaid !== undefined && transportPaid !== null) ? Number(transportPaid) : Math.min(remPayment, transportDues);
-  remPayment = Math.max(0, remPayment - transportReceived);
-
-  let otherDues = recOther;
-  let otherReceived = 0;
-  if (otherFeesPaid !== undefined && Array.isArray(otherFeesPaid)) {
-    otherReceived = otherFeesPaid.reduce((sum, item) => sum + (Number(item.paid) || 0), 0);
-  } else {
-    otherReceived = (otherPaid !== undefined && otherPaid !== null) ? Number(otherPaid) : Math.min(remPayment, otherDues);
-  }
-  remPayment = Math.max(0, remPayment - otherReceived);
-
-  let remOtherForGreedy = otherReceived;
-  const paymentOtherFees = [];
-
-  if (record.otherFees && record.otherFees.length > 0) {
-    record.otherFees = record.otherFees.map(fee => {
-      let paidThisTime = 0;
-      if (otherFeesPaid !== undefined && Array.isArray(otherFeesPaid)) {
-        const match = otherFeesPaid.find(ofp => ofp.category === fee.category);
-        paidThisTime = match ? (Number(match.paid) || 0) : 0;
-      } else {
-        const feeDues = fee.amount || 0;
-        const currentPaid = fee.paid || 0;
-        const remainingDues = Math.max(0, feeDues - currentPaid);
-        paidThisTime = Math.min(remOtherForGreedy, remainingDues);
-        remOtherForGreedy = Math.max(0, remOtherForGreedy - paidThisTime);
-      }
-      fee.paid = (fee.paid || 0) + paidThisTime;
-
-      paymentOtherFees.push({
-        category: fee.category,
-        amount: fee.amount,
-        paid: paidThisTime
-      });
-
-      return fee;
-    });
-
-    if (remOtherForGreedy > 0 && paymentOtherFees.length > 0) {
-      paymentOtherFees[paymentOtherFees.length - 1].paid += remOtherForGreedy;
-      const lastCategory = paymentOtherFees[paymentOtherFees.length - 1].category;
-      const recFee = record.otherFees.find(of => of.category === lastCategory);
-      if (recFee) recFee.paid += remOtherForGreedy;
-    }
-  } else {
-    paymentOtherFees.push({
-      category: recOtherType,
-      amount: otherDues,
-      paid: otherReceived
-    });
-  }
-
-  const compAmount = (month === 'March' && parsedComp > 0) ? parsedComp : 0;
-  const compRemark = (month === 'March' && compAmount > 0)
-    ? (compensationRemark || compensationAuthority || '').trim()
-    : '';
-
-  record.payments.push({
-    amount: paymentAmount,
-    paymentMode: paymentMode || 'Cash',
-    receiptNo,
-    date: new Date(),
-    remark: remark || `Monthly Fee for ${month}`,
-    tuitionFee: recTuition,
-    transportFee: recTransport,
-    otherFee: recOther,
-    otherFeeType: recOtherType,
-    otherFees: paymentOtherFees,
-    carriedForwardFrom: record.carriedForwardFrom?.amount > 0 ? record.carriedForwardFrom : undefined,
-    carriedNote: carriedNoteStr,
-    tuitionPaid: tuitionReceived,
-    transportPaid: transportReceived,
-    otherPaid: otherReceived,
-    carriedPaid: carriedReceived,
-    compensationAmount: compAmount,
-    compensationRemark: compRemark
+    return { record, feePayment: createdPayment, compAmount };
   });
 
-  record.amountPaid += paymentAmount;
-  record.tuitionPaid = (record.tuitionPaid || 0) + tuitionReceived;
-  record.transportPaid = (record.transportPaid || 0) + transportReceived;
-  record.otherPaid = (record.otherPaid || 0) + otherReceived;
-  record.carriedPaid = (record.carriedPaid || 0) + carriedReceived;
-  if (compAmount > 0) {
-    record.compensationAmount = (record.compensationAmount || 0) + compAmount;
-    record.compensationRemark = compRemark;
-  }
-  await record.save();
-
-  const closingBalance = Math.max(0, record.amountDue - (record.amountPaid + (record.compensationAmount || 0)));
-
-  let carriedBalance = Math.max(0, carriedDues - carriedReceived);
-  let tuitionBalance = Math.max(0, tuitionDues - tuitionReceived);
-  let transportBalance = Math.max(0, transportDues - transportReceived);
-
-  const feeItems = [
-    {
-      particular: `Tuition Fee - ${month} ${actualYear}`,
-      dueDate: new Date(),
-      dues: tuitionDues,
-      received: tuitionReceived,
-      balance: tuitionBalance
-    }
-  ];
-
-  if (transportDues > 0 || student.usesTransport) {
-    feeItems.push({
-      particular: `Transport Fee (${student.transportRoute || 'School Bus'}) - ${month} ${actualYear}`,
-      dueDate: new Date(),
-      dues: transportDues,
-      received: transportReceived,
-      balance: transportBalance
-    });
-  }
-
-  if (otherDues > 0) {
-    paymentOtherFees.forEach(fee => {
-      const feeDues = fee.amount || 0;
-      const feeReceived = fee.paid || 0;
-      
-      const recFee = record.otherFees && record.otherFees.find(of => of.category === fee.category);
-      const feeBalance = recFee ? Math.max(0, feeDues - recFee.paid) : Math.max(0, feeDues - feeReceived);
-
-      feeItems.push({
-        particular: `${fee.category} - ${month} ${actualYear}`,
-        dueDate: new Date(),
-        dues: feeDues,
-        received: feeReceived,
-        balance: feeBalance
-      });
-    });
-  }
-
-  if (carriedDues > 0) {
-    feeItems.push({
-      particular: `Previous month due (carried forward from ${record.carriedForwardFrom?.month}) - ${month} ${actualYear}`,
-      dueDate: new Date(),
-      dues: carriedDues,
-      received: carriedReceived,
-      balance: carriedBalance
-    });
-  }
-
-  // Synchronize receipt in FeePayment collection with accurate Opening Dues & Closing Balance
-  const feePayment = await FeePayment.create({
-    student: studentId,
-    receiptNo,
-    receiptDate: new Date(),
-    academicYear: targetYear,
-    month,
-    year: actualYear,
-    tuitionFee: recTuition,
-    transportFee: recTransport,
-    otherFee: recOther,
-    otherFeeType: recOtherType,
-    otherFees: record.otherFees || [],
-    carriedForwardFrom: record.carriedForwardFrom?.amount > 0 ? record.carriedForwardFrom : undefined,
-    carriedNote: carriedNoteStr,
-    feeItems,
-    totalDues: openingDues,
-    totalReceived: paymentAmount,
-    totalBalance: closingBalance,
-    compensationAmount: compAmount,
-    compensationRemark: compRemark,
-    paymentMode: paymentMode || 'Cash',
-    remark: remark || `Monthly Fee payment for ${month}`,
-    collectedBy: req.admin._id
-  });
-
-  await feePayment.populate('student');
+  await feePayment.populate('student', FEE_STUDENT_POPULATE_FIELDS);
 
   // Invalidate in-memory dashboard cache so metrics update instantly
   dashboardCache = { data: null, expiresAt: 0 };
 
   res.status(200).json({
     success: true,
-    message: `Payment of ₹${paymentAmount} recorded for ${month} ${numYear}${compAmount > 0 ? ` (with ₹${compAmount} March compensation)` : ''}`,
+    message: `Payment of ₹${paymentAmount} recorded for ${month} ${actualYear}${compAmount > 0 ? ` (with ₹${compAmount} March compensation)` : ''}`,
     data: record,
     payment: feePayment
   });
@@ -1100,18 +1677,54 @@ const setIndividualStudentMonthlyFee = asyncHandler(async (req, res) => {
     throw new Error('Student not found');
   }
 
-  const parsedTuition = tuitionFee !== undefined ? Number(tuitionFee) : undefined;
-  const parsedTransport = transportFee !== undefined ? Number(transportFee) : undefined;
-  
+  const parsedTuition = (tuitionFee !== undefined && tuitionFee !== '') ? Number(tuitionFee) : undefined;
+  const parsedTransport = (transportFee !== undefined && transportFee !== '') ? Number(transportFee) : undefined;
+  if (parsedTuition !== undefined && (!Number.isFinite(parsedTuition) || parsedTuition < 0)) {
+    res.status(400);
+    throw new Error('Tuition fee cannot be negative');
+  }
+  if (parsedTransport !== undefined && (!Number.isFinite(parsedTransport) || parsedTransport < 0)) {
+    res.status(400);
+    throw new Error('Transport fee cannot be negative');
+  }
+  if (otherFee !== undefined && otherFee !== '' && (!Number.isFinite(Number(otherFee)) || Number(otherFee) < 0)) {
+    res.status(400);
+    throw new Error('Other fee cannot be negative');
+  }
+
+  const numYear = Number(year);
+  const {
+    monthIndex,
+    academicYear: targetYear,
+    actualYear
+  } = resolveMonthContext({ month, year: numYear, academicYear: req.body.academicYear });
+
+  // Find existing FeeRecord first so we can preserve otherFees[].paid and carriedForwardFrom
+  let record = await FeeRecord.findOne({
+    student: studentId,
+    academicYear: targetYear,
+    monthIndex
+  }) || await FeeRecord.findOne({
+    student: studentId,
+    month,
+    year: actualYear
+  });
+
+  let mergedOtherFees = undefined;
   let parsedOther = 0;
   let computedOtherFeeType = '';
 
   if (otherFees !== undefined && Array.isArray(otherFees)) {
-    parsedOther = otherFees.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-    computedOtherFeeType = otherFees.map(item => item.category).filter(Boolean).join(', ');
-  } else {
-    parsedOther = otherFee !== undefined ? Number(otherFee) : 0;
-    computedOtherFeeType = otherFeeType || '';
+    mergedOtherFees = mergeOtherFeesPreservingPaid(record?.otherFees || [], otherFees);
+    parsedOther = mergedOtherFees.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    computedOtherFeeType = mergedOtherFees.filter(i => i.amount > 0).map(item => item.category).filter(Boolean).join(', ');
+  } else if (otherFee !== undefined) {
+    parsedOther = Math.max(0, Number(otherFee) || 0);
+    computedOtherFeeType = otherFeeType || 'Other Fee';
+    mergedOtherFees = mergeOtherFeesPreservingPaid(record?.otherFees || [], [{ category: computedOtherFeeType, amount: parsedOther }]);
+  } else if (record) {
+    parsedOther = Number(record.otherFee) || 0;
+    computedOtherFeeType = record.otherFeeType || '';
   }
 
   const totalAmountDue = (parsedTuition !== undefined || parsedTransport !== undefined || otherFees !== undefined || otherFee !== undefined)
@@ -1121,26 +1734,6 @@ const setIndividualStudentMonthlyFee = asyncHandler(async (req, res) => {
   if (isNaN(totalAmountDue) || totalAmountDue < 0) {
     res.status(400);
     throw new Error('Fee amount cannot be negative');
-  }
-
-  const numYear = Number(year);
-  const monthIndex = MONTH_NAMES.indexOf(month) + 1;
-  const targetYear = computeAcademicYear(month, numYear, req.body.academicYear);
-  const actualYear = getMonthYear(targetYear, monthIndex);
-
-  // Find or create FeeRecord entry ONLY for this specific student & month
-  let record = await FeeRecord.findOne({
-    student: studentId,
-    academicYear: targetYear,
-    monthIndex
-  });
-
-  if (!record) {
-    record = await FeeRecord.findOne({
-      student: studentId,
-      month,
-      year: actualYear
-    });
   }
 
   if (!record) {
@@ -1158,20 +1751,20 @@ const setIndividualStudentMonthlyFee = asyncHandler(async (req, res) => {
       transportFee: parsedTransport !== undefined ? parsedTransport : 0,
       otherFee: parsedOther,
       otherFeeType: computedOtherFeeType,
-      otherFees: otherFees !== undefined ? otherFees : (otherFee !== undefined ? [{ category: computedOtherFeeType || 'Other Fee', amount: parsedOther }] : []),
+      otherFees: mergedOtherFees || [],
       amountPaid: 0,
       payments: []
     });
   } else {
-    record.amountDue = totalAmountDue + (record.carriedForwardFrom?.amount || 0);
+    const carriedIn = Number(record.carriedForwardFrom?.amount) || 0;
+    const carriedOut = Number(record.carriedForwardTo?.amount) || 0;
+    record.amountDue = Math.max(Number(record.amountPaid) || 0, totalAmountDue + carriedIn - carriedOut);
     if (parsedTuition !== undefined) record.tuitionFee = parsedTuition;
     if (parsedTransport !== undefined) record.transportFee = parsedTransport;
     record.otherFee = parsedOther;
     record.otherFeeType = computedOtherFeeType;
-    if (otherFees !== undefined) {
-      record.otherFees = otherFees;
-    } else if (otherFee !== undefined) {
-      record.otherFees = [{ category: computedOtherFeeType || 'Other Fee', amount: parsedOther }];
+    if (mergedOtherFees !== undefined) {
+      record.otherFees = mergedOtherFees;
     }
     record.academicYear = targetYear;
     record.year = actualYear;
@@ -1184,7 +1777,7 @@ const setIndividualStudentMonthlyFee = asyncHandler(async (req, res) => {
 
   res.status(200).json({
     success: true,
-    message: `Monthly fee for ${student.firstName} ${student.lastName} (${month} ${numYear}) set to ₹${totalAmountDue}`,
+    message: `Monthly fee for ${student.firstName} ${student.lastName} (${month} ${actualYear}) set to ₹${totalAmountDue}`,
     data: record
   });
 });

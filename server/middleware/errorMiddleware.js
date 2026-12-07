@@ -23,10 +23,19 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
-  // Mongoose cast errors (e.g. invalid ObjectId)
+  // Mongoose cast errors (e.g. invalid ObjectId) — avoid reflecting untrusted input values
   if (err.name === 'CastError') {
     return res.status(400).json({
-      message: `Resource not found with id of ${err.value}`
+      message: 'Invalid resource identifier format.'
+    });
+  }
+
+  // Multer file upload errors
+  if (err.name === 'MulterError') {
+    return res.status(400).json({
+      message: err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded file exceeds the maximum allowed size.'
+        : 'Invalid file upload request.'
     });
   }
 
@@ -39,9 +48,11 @@ const errorHandler = (err, req, res, next) => {
     return res.status(401).json({ message: 'Token has expired. Please login again.' });
   }
 
-  const statusCode = res.statusCode === 200 ? 500 : res.statusCode;
-  res.status(statusCode).json({
-    message: err.message || 'Internal Server Error',
+  const resolvedStatus = err.statusCode || (res.statusCode === 200 ? 500 : res.statusCode);
+  res.status(resolvedStatus).json({
+    message: resolvedStatus >= 500 && process.env.NODE_ENV === 'production'
+      ? 'Internal Server Error'
+      : (err.message || 'Internal Server Error'),
     stack: process.env.NODE_ENV === 'development' ? err.stack : null
   });
 };

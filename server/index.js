@@ -97,48 +97,89 @@ connectDB().then(async () => {
   process.exit(1);
 });
 
-// Configure Security Middleware with customized Content Security Policy (CSP)
+// Configure Security Middleware with strict Content Security Policy (CSP)
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
-      imgSrc: ["'self'", "data:", "https://res.cloudinary.com"],
-      connectSrc: ["'self'", "https://api.cloudinary.com"]
+      imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
+      connectSrc: ["'self'", "https://api.cloudinary.com"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'none'"],
+      formAction: ["'self'"]
     }
-  }
+  },
+  crossOriginEmbedderPolicy: false,
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
 }));
 const compression = require('compression');
 app.use(compression());
-app.use(mongoSanitize());
 
-const clientUrl = process.env.CLIENT_URL ? process.env.CLIENT_URL.trim().replace(/\/$/, '') : '';
+// Build strict CORS origin allowlist
+const allowedOrigins = new Set();
+const registerAllowedOrigin = (rawOrigin) => {
+  if (!rawOrigin || typeof rawOrigin !== 'string') return;
+  try {
+    const parsed = new URL(rawOrigin.trim().replace(/\/$/, ''));
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      allowedOrigins.add(parsed.origin);
+    }
+  } catch {
+    // Ignore malformed origin values
+  }
+};
+
+(process.env.CLIENT_URL || '').split(',').forEach(registerAllowedOrigin);
+(process.env.ALLOWED_ORIGINS || '').split(',').forEach(registerAllowedOrigin);
+registerAllowedOrigin(process.env.RENDER_EXTERNAL_URL);
+
+const isLoopbackOrigin = (origin) => {
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    );
+  } catch {
+    return false;
+  }
+};
+
 app.use(cors({
   origin: (origin, callback) => {
+    // Allow non-browser clients (same-origin requests, health probes, CLI/server requests)
     if (!origin) return callback(null, true);
-    if (origin.includes('localhost') || origin.includes('127.0.0.1')) {
+    if (allowedOrigins.has(origin)) {
       return callback(null, true);
     }
-    if ((clientUrl && origin === clientUrl) || origin.endsWith('.onrender.com')) {
+    if (process.env.NODE_ENV !== 'production' && isLoopbackOrigin(origin)) {
       return callback(null, true);
     }
-    return callback(null, true);
+    const corsErr = new Error('Not allowed by CORS');
+    corsErr.statusCode = 403;
+    return callback(corsErr);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 
-// Express request parser setup
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// Express request parser setup (allow larger JSON payload only on student endpoints for webcam photoBase64)
+app.use('/api/students', express.json({ limit: '8mb' }), express.urlencoded({ extended: true, limit: '8mb' }));
+app.use(express.json({ limit: '512kb' }));
+app.use(express.urlencoded({ extended: true, limit: '512kb' }));
+
+// Sanitize parsed req.body, req.query, and req.params against MongoDB operator injection
+app.use(mongoSanitize());
 
 // Set up general API request rate limiting
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 2000, // High threshold so rapid section switching in SPA is never throttled
+  max: 1000, // Accommodates SPA navigation while mitigating automated scraping/floods
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: 'Too many requests from this IP, please try again after 15 minutes.' }
