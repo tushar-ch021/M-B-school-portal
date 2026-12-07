@@ -151,9 +151,11 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
   const [selectedCarryMonths, setSelectedCarryMonths] = useState([]);
 
   const priorUnpaidMonths = activeStudent?.priorUnpaidMonths || [];
-  const selectedCarryItems = priorUnpaidMonths.filter((m) => selectedCarryMonths.includes(m.monthIndex));
+  const selectedCarryItems = priorUnpaidMonths.filter((m) => selectedCarryMonths.includes(m.key || String(m.monthIndex)));
   const selectedCarryTotal = selectedCarryItems.reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0);
-  const selectedCarryLabel = selectedCarryItems.map((m) => m.month).join(', ');
+  const selectedCarryLabel = selectedCarryItems
+    .map((m) => (m.isPriorSession ? `${m.month} ${m.year} (${m.academicYear})` : m.month))
+    .join(', ');
 
   const totalOtherPaymentSum = Object.values(otherPayInputs).reduce((sum, val) => sum + (Number(val) || 0), 0);
   const hasCarriedDue = selectedCarryTotal > 0 || ((activeStudent?.carriedForwardFrom?.amount || 0) > 0);
@@ -170,19 +172,19 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
     setCarriedPayInput(computed.carried);
   };
 
-  const handleToggleCarryMonth = (monthIdx) => {
-    const nextSelected = selectedCarryMonths.includes(monthIdx)
-      ? selectedCarryMonths.filter((id) => id !== monthIdx)
-      : [...selectedCarryMonths, monthIdx].sort((a, b) => a - b);
+  const handleToggleCarryMonth = (carryKey) => {
+    const nextSelected = selectedCarryMonths.includes(carryKey)
+      ? selectedCarryMonths.filter((id) => id !== carryKey)
+      : [...selectedCarryMonths, carryKey];
     setSelectedCarryMonths(nextSelected);
     const nextTotal = priorUnpaidMonths
-      .filter((m) => nextSelected.includes(m.monthIndex))
+      .filter((m) => nextSelected.includes(m.key || String(m.monthIndex)))
       .reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0);
     applyClassBreakdownInputs(activeStudent, nextTotal);
   };
 
   const handleToggleAllCarryMonths = (checked) => {
-    const nextSelected = checked ? priorUnpaidMonths.map((m) => m.monthIndex) : [];
+    const nextSelected = checked ? priorUnpaidMonths.map((m) => m.key || String(m.monthIndex)) : [];
     setSelectedCarryMonths(nextSelected);
     const nextTotal = checked
       ? priorUnpaidMonths.reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0)
@@ -232,8 +234,11 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         carriedPaid: Number(carriedPayInput) || 0,
         paymentMode,
         remark: remark.trim() || `Monthly Fee for ${selectedMonth}`,
-        carryForwardPreviousDue: selectedCarryMonths.length > 0,
-        carryForwardMonths: selectedCarryMonths
+        carryForwardPreviousDue: selectedCarryItems.length > 0,
+        carryForwardMonths: selectedCarryItems.map((m) => ({
+          academicYear: m.academicYear,
+          monthIndex: m.monthIndex
+        }))
       });
 
       toast.success('Payment recorded successfully!', { id: toastId });
@@ -443,7 +448,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
 
                   {carriedOut > 0 && (
                     <div className="mb-2 text-[10px] font-bold text-indigo-950 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
-                      ↗️ Carried to {item.carriedForwardTo.month}: ₹{carriedOut}
+                      ↗️ Carried to {item.carriedForwardTo.month}
+                      {item.carriedForwardTo.academicYear ? ` (${item.carriedForwardTo.academicYear})` : ''}: ₹{carriedOut}
                     </div>
                   )}
                 </div>

@@ -42,6 +42,7 @@ const feePaymentSubSchema = new mongoose.Schema({
   carriedForwardFrom: {
     month: { type: String, default: '' },
     year: { type: Number },
+    academicYear: { type: String, default: '' },
     amount: { type: Number, default: 0 }
   },
   tuitionPaid: { type: Number, default: 0 },
@@ -129,12 +130,14 @@ const feeRecordSchema = new mongoose.Schema(
     carriedForwardTo: {
       month: { type: String, default: '' },
       year: { type: Number },
+      academicYear: { type: String, default: '' },
       amount: { type: Number, default: 0 },
       carriedAt: { type: Date }
     },
     carriedForwardFrom: {
       month: { type: String, default: '' },
       year: { type: Number },
+      academicYear: { type: String, default: '' },
       amount: { type: Number, default: 0 }
     },
     carriedNote: { type: String, default: '' },

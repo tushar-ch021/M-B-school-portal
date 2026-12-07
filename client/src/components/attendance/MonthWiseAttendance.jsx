@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getMonthWiseAttendance } from '../../services/attendanceService';
 import studentService from '../../services/studentService';
 import API from '../../services/api';
+import { ATTENDANCE_YEARS } from '../../utils/themeConstants';
 import ClassSectionFilter from '../common/ClassSectionFilter';
 import ClassAttendanceRegister from './ClassAttendanceRegister';
 import LoadingSpinner from '../common/LoadingSpinner';
@@ -310,9 +311,9 @@ const MonthWiseAttendance = ({ initialType = 'student', initialId = '', fixedTyp
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
                 className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-900 shadow-xs focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
               >
-                <option value={2026}>2026</option>
-                <option value={2027}>2027</option>
-                <option value={2025}>2025</option>
+                {ATTENDANCE_YEARS.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
               </select>
             </div>
 

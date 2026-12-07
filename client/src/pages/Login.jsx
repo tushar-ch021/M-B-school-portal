@@ -12,7 +12,8 @@ import {
   ArrowLeft,
   Eye,
   EyeOff,
-  CheckCircle2
+  CheckCircle2,
+  Phone
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -424,8 +425,18 @@ const Login = () => {
           )}
         </div>
 
-        <div className="text-center text-[10px] text-gray-400 font-medium">
-          Authorized personnel access only. Actions are monitored and logged.
+        <div className="text-center text-[10px] text-gray-400 font-medium space-y-1.5">
+          <p>Authorized personnel access only. Actions are monitored and logged.</p>
+          <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-navy-900/80">
+            <span>Made by Tushar and Tarun</span>
+            <a
+              href="tel:8433277975"
+              className="inline-flex items-center gap-1 text-schoolGreen-800 hover:underline font-bold"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              <span>8433277975</span>
+            </a>
+          </p>
         </div>
       </div>
     </div>

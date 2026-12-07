@@ -1,3 +1,9 @@
+// Shared academic session start years (2024-2025 through 2035-2036)
+export const SESSION_START_YEARS = Array.from({ length: 12 }, (_, idx) => 2024 + idx);
+
+// Shared attendance year picker options (2026 through 2036)
+export const ATTENDANCE_YEARS = Array.from({ length: 11 }, (_, idx) => 2026 + idx);
+
 // Shared Theme Color Tokens for Status Badges (No hardcoded hex codes inline in components)
 
 export const FEE_STATUS_THEME = {

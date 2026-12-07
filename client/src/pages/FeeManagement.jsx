@@ -14,6 +14,7 @@ import FeeReceiptTemplate from '../components/fees/FeeReceiptTemplate';
 import { downloadPDF } from '../utils/generatePDF';
 import { printElement } from '../utils/printElement';
 import { useBranding } from '../utils/brandingConfig';
+import { SESSION_START_YEARS } from '../utils/themeConstants';
 import { IndianRupee, Printer, Download, Calendar, Users, FileText, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -25,8 +26,6 @@ const getDefaultSessionStartYear = () => {
 };
 
 const getDefaultMonthName = () => CALENDAR_MONTHS[new Date().getMonth()];
-
-const SESSION_YEARS = [2024, 2025, 2026, 2027, 2028];
 
 const FeeManagement = () => {
   const { branding } = useBranding();
@@ -337,7 +336,7 @@ const FeeManagement = () => {
                     onChange={(e) => setSelectedYear(e.target.value)}
                     className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-bold text-navy-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
                   >
-                    {SESSION_YEARS.map((y) => (
+                    {SESSION_START_YEARS.map((y) => (
                       <option key={y} value={y.toString()}>{y}-{y + 1}</option>
                     ))}
                   </select>

@@ -378,25 +378,6 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
           )}
         </div>
       </div>
-
-      {/* 8. Signature stamps - Guaranteed 1-page fit with generous spacing */}
-      <div className="mt-8 pt-4 flex justify-between items-end text-[9px] font-bold uppercase tracking-wider text-gray-900" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-        <div>
-          <p className="text-gray-700 font-bold">Cashier Counter: 1</p>
-        </div>
-        <div className="text-center">
-          <p className="mb-4 font-semibold lowercase text-gray-300 select-none text-[8px]">authenticated signature</p>
-          <div className="border-t border-gray-400 pt-1">
-            (Accountant/Account Officer)
-          </div>
-        </div>
-        <div className="text-center">
-          <p className="text-[8px] tracking-widest text-navy-900 mb-4 font-extrabold">For {branding.schoolName}</p>
-          <div className="border-t border-gray-400 pt-1">
-            Authorized Signatory
-          </div>
-        </div>
-      </div>
     </div>
   );
 });

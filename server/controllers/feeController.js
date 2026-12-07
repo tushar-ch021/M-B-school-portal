@@ -43,6 +43,220 @@ const MONTH_NAMES = [
   'October', 'November', 'December', 'January', 'February', 'March'
 ];
 
+const CLASS_SEQUENCE = [
+  'Nursery', 'LKG', 'UKG', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'
+];
+
+const parseSessionStartYear = (ay) => {
+  if (!ay || typeof ay !== 'string') return 0;
+  const match = ay.trim().match(/^(\d{4})-\d{4}$/);
+  return match ? parseInt(match[1], 10) : 0;
+};
+
+const compareAcademicYears = (ayA, ayB) => parseSessionStartYear(ayA) - parseSessionStartYear(ayB);
+
+const getCarryOptionKey = (ay, mIdx) => `${ay}__${mIdx}`;
+
+const getAcademicMonthEndDate = (actualYear, monthIndex) => {
+  const calendarMonthIndex = (monthIndex + 2) % 12; // April (1) -> 3, March (12) -> 2
+  return new Date(Date.UTC(actualYear, calendarMonthIndex + 1, 0, 23, 59, 59, 999));
+};
+
+const inferPriorSessionClass = (student, srcAcademicYear, srcRecordsForStudent = []) => {
+  if (srcRecordsForStudent.length > 0 && srcRecordsForStudent[0].class) {
+    return srcRecordsForStudent[0].class;
+  }
+  const stSession = student?.academicYear || '';
+  const diff = compareAcademicYears(stSession, srcAcademicYear);
+  if (diff <= 0 || (Number(student?.reattemptCount) || 0) > 0) {
+    return student?.class || '';
+  }
+  const idx = CLASS_SEQUENCE.indexOf(student?.class);
+  if (idx <= 0) return student?.class || '';
+  return CLASS_SEQUENCE[Math.max(0, idx - diff)] || student?.class || '';
+};
+
+const buildPriorUnpaidMonthsMap = async ({ students, targetAcademicYear, targetMonthIndex }) => {
+  const resultMap = new Map();
+  if (!Array.isArray(students) || students.length === 0) return resultMap;
+
+  const studentIds = students.map((s) => s._id);
+  const targetStartYear = parseSessionStartYear(targetAcademicYear) || new Date().getFullYear();
+  const targetEndYear = targetStartYear + 1;
+  const prevStartYear = targetStartYear - 1;
+  const prevAcademicYear = `${prevStartYear}-${targetStartYear}`;
+
+  const [allStudentRecords, currentSessionConfigs, prevSessionConfigs] = await Promise.all([
+    FeeRecord.find({ student: { $in: studentIds } }).lean(),
+    targetMonthIndex > 1
+      ? MonthlyFee.find({
+          class: { $in: [...new Set(students.map((s) => s.class).filter(Boolean))] },
+          $or: [
+            { academicYear: targetAcademicYear, monthIndex: { $lt: targetMonthIndex } },
+            { month: { $in: MONTH_NAMES.slice(0, targetMonthIndex - 1) }, year: { $in: [targetStartYear, targetEndYear] } }
+          ]
+        }).lean()
+      : Promise.resolve([]),
+    targetStartYear > 2000
+      ? MonthlyFee.find({
+          $or: [
+            { academicYear: prevAcademicYear },
+            { year: { $in: [prevStartYear, targetStartYear] } }
+          ]
+        }).lean()
+      : Promise.resolve([])
+  ]);
+
+  const recordsByStudent = new Map();
+  allStudentRecords.forEach((rec) => {
+    const key = rec.student.toString();
+    if (!recordsByStudent.has(key)) recordsByStudent.set(key, []);
+    recordsByStudent.get(key).push(rec);
+  });
+
+  const currentConfigMap = new Map();
+  currentSessionConfigs.forEach((c) => {
+    if (c.academicYear === targetAcademicYear && c.monthIndex) {
+      currentConfigMap.set(`${c.class}__idx_${c.monthIndex}`, c);
+    }
+    currentConfigMap.set(`${c.class}__${c.month}_${c.year}`, c);
+  });
+
+  const prevConfigMap = new Map();
+  prevSessionConfigs.forEach((c) => {
+    const cAy = c.academicYear || computeAcademicYear(c.month, c.year);
+    if (cAy === prevAcademicYear && c.monthIndex) {
+      prevConfigMap.set(`${c.class}__idx_${c.monthIndex}`, c);
+    }
+    prevConfigMap.set(`${c.class}__${c.month}_${c.year}`, c);
+  });
+
+  students.forEach((st) => {
+    const stRecords = recordsByStudent.get(st._id.toString()) || [];
+    const stTransport = (st.usesTransport && st.transportFee > 0) ? st.transportFee : 0;
+    const admissionDate = st.admissionDate ? new Date(st.admissionDate) : null;
+    const priorOptions = [];
+    const seenKeys = new Set();
+
+    // 1. Existing configured unpaid FeeRecords from earlier sessions (sorted oldest session -> latest)
+    const earlierSessionRecords = stRecords
+      .filter((r) => {
+        if (!r.isConfigured || !r.academicYear) return false;
+        const ayStart = parseSessionStartYear(r.academicYear);
+        return ayStart > 0 && ayStart < targetStartYear;
+      })
+      .sort((a, b) => {
+        const ayDiff = compareAcademicYears(a.academicYear, b.academicYear);
+        return ayDiff !== 0 ? ayDiff : (a.monthIndex - b.monthIndex);
+      });
+
+    earlierSessionRecords.forEach((r) => {
+      const key = getCarryOptionKey(r.academicYear, r.monthIndex);
+      seenKeys.add(key);
+      const unpaidAmount = Math.max(
+        0,
+        (Number(r.amountDue) || 0) - ((Number(r.amountPaid) || 0) + (Number(r.compensationAmount) || 0))
+      );
+      if (unpaidAmount > 0) {
+        priorOptions.push({
+          key,
+          academicYear: r.academicYear,
+          monthIndex: r.monthIndex,
+          month: r.month,
+          year: r.year,
+          unpaidAmount,
+          isPriorSession: true
+        });
+      }
+    });
+
+    // 2. Unmaterialized MonthlyFee configs from the immediate previous session (only if student was enrolled in that session)
+    const prevRecsForSt = stRecords.filter((r) => r.academicYear === prevAcademicYear);
+    const prevEndDate = new Date(Date.UTC(targetStartYear, 2, 31, 23, 59, 59, 999));
+    const enrolledInPrevSession =
+      prevRecsForSt.length > 0 ||
+      compareAcademicYears(st.academicYear || '', prevAcademicYear) === 0 ||
+      (admissionDate && !Number.isNaN(admissionDate.getTime()) && admissionDate <= prevEndDate);
+
+    if (enrolledInPrevSession && targetStartYear > 2000) {
+      const prevClass = inferPriorSessionClass(st, prevAcademicYear, prevRecsForSt);
+      for (let idx = 1; idx <= 12; idx++) {
+        const key = getCarryOptionKey(prevAcademicYear, idx);
+        if (seenKeys.has(key)) continue;
+
+        const mName = MONTH_NAMES[idx - 1];
+        const mYear = getMonthYear(prevAcademicYear, idx);
+        const monthEnd = getAcademicMonthEndDate(mYear, idx);
+        if (admissionDate && !Number.isNaN(admissionDate.getTime()) && admissionDate > monthEnd && prevRecsForSt.length === 0) {
+          continue;
+        }
+
+        const pCfg = prevConfigMap.get(`${prevClass}__idx_${idx}`) || prevConfigMap.get(`${prevClass}__${mName}_${mYear}`);
+        if (pCfg) {
+          const unpaidAmount = (Number(pCfg.amountDue) || 0) + stTransport;
+          if (unpaidAmount > 0) {
+            priorOptions.push({
+              key,
+              academicYear: prevAcademicYear,
+              monthIndex: idx,
+              month: mName,
+              year: mYear,
+              unpaidAmount,
+              isPriorSession: true
+            });
+          }
+        }
+      }
+      // Keep prior-session months in chronological order
+      priorOptions.sort((a, b) => {
+        const ayDiff = compareAcademicYears(a.academicYear, b.academicYear);
+        return ayDiff !== 0 ? ayDiff : (a.monthIndex - b.monthIndex);
+      });
+    }
+
+    // 3. Earlier months within the current session (April .. targetMonthIndex - 1)
+    if (targetMonthIndex > 1) {
+      const curRecMap = new Map();
+      stRecords
+        .filter((r) => r.academicYear === targetAcademicYear && r.monthIndex < targetMonthIndex)
+        .forEach((r) => curRecMap.set(r.monthIndex, r));
+
+      for (let idx = 1; idx < targetMonthIndex; idx++) {
+        const mName = MONTH_NAMES[idx - 1];
+        const mYear = getMonthYear(targetAcademicYear, idx);
+        const pRec = curRecMap.get(idx);
+        const pCfg = currentConfigMap.get(`${st.class}__idx_${idx}`) || currentConfigMap.get(`${st.class}__${mName}_${mYear}`);
+
+        let unpaidAmount = 0;
+        if (pRec && pRec.isConfigured) {
+          unpaidAmount = Math.max(
+            0,
+            (Number(pRec.amountDue) || 0) - ((Number(pRec.amountPaid) || 0) + (Number(pRec.compensationAmount) || 0))
+          );
+        } else if (pCfg) {
+          unpaidAmount = (Number(pCfg.amountDue) || 0) + stTransport;
+        }
+
+        if (unpaidAmount > 0) {
+          priorOptions.push({
+            key: getCarryOptionKey(targetAcademicYear, idx),
+            academicYear: targetAcademicYear,
+            monthIndex: idx,
+            month: mName,
+            year: mYear,
+            unpaidAmount,
+            isPriorSession: false
+          });
+        }
+      }
+    }
+
+    resultMap.set(st._id.toString(), priorOptions);
+  });
+
+  return resultMap;
+};
+
 const getCurrentAcademicYear = () => {
   const now = new Date();
   const y = now.getFullYear();
@@ -738,7 +952,7 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
 
   const activeStudents = await Student.find(query)
     .sort({ firstName: 1 })
-    .select('firstName lastName serialNo rollNo class section usesTransport transportFee transportRoute')
+    .select('firstName lastName serialNo rollNo class section usesTransport transportFee transportRoute admissionDate academicYear reattemptCount')
     .lean();
 
   const {
@@ -798,48 +1012,22 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
     }
   }
 
-  // Refetch current month records and (if monthIndex > 1) batch-fetch prior months for carry-forward options
-  const [startYStr, endYStr] = (targetYearStr || '').split('-');
-  const startYearNum = parseInt(startYStr, 10) || actualYear;
-  const endYearNum = parseInt(endYStr, 10) || (startYearNum + 1);
-
-  const [allRecords, priorRecords, priorConfigs] = await Promise.all([
+  // Refetch current month records and resolve both current-session & prior-session carry-forward options
+  const [allRecords, priorUnpaidMap] = await Promise.all([
     FeeRecord.find({
       student: { $in: studentIds },
       academicYear: targetYearStr,
       monthIndex: numMonthIndex
     }).lean(),
-    numMonthIndex > 1
-      ? FeeRecord.find({
-          student: { $in: studentIds },
-          academicYear: targetYearStr,
-          monthIndex: { $lt: numMonthIndex }
-        }).lean()
-      : Promise.resolve([]),
-    numMonthIndex > 1
-      ? MonthlyFee.find({
-          class: className,
-          $or: [
-            { academicYear: targetYearStr, monthIndex: { $lt: numMonthIndex } },
-            { month: { $in: MONTH_NAMES.slice(0, numMonthIndex - 1) }, year: { $in: [startYearNum, endYearNum] } }
-          ]
-        }).lean()
-      : Promise.resolve([])
+    buildPriorUnpaidMonthsMap({
+      students: activeStudents,
+      targetAcademicYear: targetYearStr,
+      targetMonthIndex: numMonthIndex
+    })
   ]);
 
   const updatedRecordMap = new Map();
   allRecords.forEach(r => updatedRecordMap.set(r.student.toString(), r));
-
-  const priorRecordMap = new Map();
-  priorRecords.forEach(r => priorRecordMap.set(`${r.student.toString()}_${r.monthIndex}`, r));
-
-  const priorConfigMap = new Map();
-  priorConfigs.forEach(c => {
-    priorConfigMap.set(`${c.month}_${c.year}`, c);
-    if (c.academicYear === targetYearStr && c.monthIndex) {
-      priorConfigMap.set(`idx_${c.monthIndex}`, c);
-    }
-  });
 
   let paidCount = 0;
   let partialCount = 0;
@@ -894,32 +1082,7 @@ const getClassMonthlyFeeOverview = asyncHandler(async (req, res) => {
       ? rec.tuitionFee
       : Math.max(0, amountDue + carriedOut - carriedAmt - transport - other);
 
-    const priorUnpaidMonths = [];
-    for (let idx = 1; idx < numMonthIndex; idx++) {
-      const mName = MONTH_NAMES[idx - 1];
-      const mYear = getMonthYear(targetYearStr, idx);
-      const pRec = priorRecordMap.get(`${st._id.toString()}_${idx}`);
-      const pCfg = priorConfigMap.get(`idx_${idx}`) || priorConfigMap.get(`${mName}_${mYear}`);
-
-      let unpaidAmount = 0;
-      if (pRec && pRec.isConfigured) {
-        unpaidAmount = Math.max(
-          0,
-          (Number(pRec.amountDue) || 0) - ((Number(pRec.amountPaid) || 0) + (Number(pRec.compensationAmount) || 0))
-        );
-      } else if (pCfg) {
-        unpaidAmount = (Number(pCfg.amountDue) || 0) + stTransport;
-      }
-
-      if (unpaidAmount > 0) {
-        priorUnpaidMonths.push({
-          monthIndex: idx,
-          month: mName,
-          year: mYear,
-          unpaidAmount
-        });
-      }
-    }
+    const priorUnpaidMonths = priorUnpaidMap.get(st._id.toString()) || [];
 
     return {
       feeRecordId: rec ? rec._id : null,
@@ -997,8 +1160,8 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
   const startYear = parseInt(years[0], 10) || new Date().getFullYear();
   const endYear = parseInt(years[1], 10) || (startYear + 1);
 
-  // Batch query all 12 monthly fee configs at once to eliminate N+1 loop queries
-  const [existingRecords, monthlyConfigs] = await Promise.all([
+  // Batch query all 12 monthly fee configs + prior-session unpaid dues at once
+  const [existingRecords, monthlyConfigs, priorUnpaidMap] = await Promise.all([
     FeeRecord.find({
       student: studentId,
       academicYear: targetYear
@@ -1009,7 +1172,12 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
         { academicYear: targetYear },
         { year: { $in: [startYear, endYear] } }
       ]
-    }).lean()
+    }).lean(),
+    buildPriorUnpaidMonthsMap({
+      students: [student],
+      targetAcademicYear: targetYear,
+      targetMonthIndex: 1
+    })
   ]);
 
   const recordMap = new Map();
@@ -1110,7 +1278,8 @@ const getStudentMonthlyFees = asyncHandler(async (req, res) => {
   res.status(200).json({
     student,
     academicYear: targetYear,
-    monthlyMatrix
+    monthlyMatrix,
+    priorSessionUnpaidMonths: priorUnpaidMap.get(student._id.toString()) || []
   });
 });
 
@@ -1232,45 +1401,86 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
       });
     }
 
-    // Handle optional Carry Forward from one or more prior unpaid months (defer writes until validations pass)
-    let targetCarryIndices = [];
+    // Handle optional Carry Forward from prior unpaid months (within this session or any earlier session)
+    const carryTargetsMap = new Map();
     if (Array.isArray(carryForwardMonths) && carryForwardMonths.length > 0) {
-      const resolvedSet = new Set();
       carryForwardMonths.forEach((entry) => {
-        const idx = typeof entry === 'number' || /^\d+$/.test(String(entry))
-          ? Number(entry)
-          : (MONTH_NAMES.indexOf(String(entry).trim()) + 1);
-        if (idx >= 1 && idx < monthIndex) {
-          resolvedSet.add(idx);
+        let srcAy = targetYear;
+        let idx = 0;
+
+        if (entry && typeof entry === 'object') {
+          srcAy = typeof entry.academicYear === 'string' && /^\d{4}-\d{4}$/.test(entry.academicYear.trim())
+            ? entry.academicYear.trim()
+            : targetYear;
+          if (entry.monthIndex !== undefined && entry.monthIndex !== null) {
+            idx = Number(entry.monthIndex);
+          } else if (typeof entry.month === 'string') {
+            idx = MONTH_NAMES.indexOf(entry.month.trim()) + 1;
+          }
+        } else if (typeof entry === 'string' && entry.includes('__')) {
+          const [ayPart, idxPart] = entry.split('__');
+          if (/^\d{4}-\d{4}$/.test(ayPart.trim())) {
+            srcAy = ayPart.trim();
+            idx = Number(idxPart);
+          }
+        } else {
+          idx = typeof entry === 'number' || /^\d+$/.test(String(entry))
+            ? Number(entry)
+            : (MONTH_NAMES.indexOf(String(entry).trim()) + 1);
+        }
+
+        const ayComparison = compareAcademicYears(srcAy, targetYear);
+        const isValidEarlierSession = ayComparison < 0 && idx >= 1 && idx <= 12;
+        const isValidEarlierMonth = srcAy === targetYear && idx >= 1 && idx < monthIndex;
+        if (isValidEarlierSession || isValidEarlierMonth) {
+          carryTargetsMap.set(getCarryOptionKey(srcAy, idx), { academicYear: srcAy, monthIndex: idx });
         }
       });
-      targetCarryIndices = Array.from(resolvedSet).sort((a, b) => a - b);
     } else if (carryForwardPreviousDue && monthIndex > 1) {
-      targetCarryIndices = [monthIndex - 1];
+      carryTargetsMap.set(getCarryOptionKey(targetYear, monthIndex - 1), {
+        academicYear: targetYear,
+        monthIndex: monthIndex - 1
+      });
     }
 
-    const prevRecordsToSave = [];
-    if (targetCarryIndices.length > 0) {
-      let totalNewlyCarried = 0;
-      const newlyCarriedMonthNames = [];
+    const carryTargets = Array.from(carryTargetsMap.values()).sort((a, b) => {
+      const ayDiff = compareAcademicYears(a.academicYear, b.academicYear);
+      return ayDiff !== 0 ? ayDiff : (a.monthIndex - b.monthIndex);
+    });
 
-      for (const prevMonthIndex of targetCarryIndices) {
+    const prevRecordsToSave = [];
+    if (carryTargets.length > 0) {
+      let totalNewlyCarried = 0;
+      const newlyCarriedLabels = [];
+
+      for (const target of carryTargets) {
+        const srcAy = target.academicYear;
+        const prevMonthIndex = target.monthIndex;
         const prevMonthName = MONTH_NAMES[prevMonthIndex - 1];
-        const prevActualYear = getMonthYear(targetYear, prevMonthIndex);
+        const prevActualYear = getMonthYear(srcAy, prevMonthIndex);
 
         let prevRecord = await withSession(FeeRecord.findOne({
           student: studentId,
-          academicYear: targetYear,
+          academicYear: srcAy,
           monthIndex: prevMonthIndex
         }));
 
         if (!prevRecord) {
+          let srcClass = student.class;
+          if (srcAy !== targetYear) {
+            const anySrcRec = await withSession(FeeRecord.findOne({
+              student: studentId,
+              academicYear: srcAy
+            }).lean());
+            srcClass = inferPriorSessionClass(student, srcAy, anySrcRec ? [anySrcRec] : []);
+          }
+
           const prevFeeConfig = await withSession(MonthlyFee.findOne({
-            class: student.class,
-            academicYear: targetYear,
+            class: srcClass,
+            academicYear: srcAy,
             monthIndex: prevMonthIndex
           })) || await withSession(MonthlyFee.findOne({
-            class: student.class,
+            class: srcClass,
             month: prevMonthName,
             year: prevActualYear
           }));
@@ -1278,9 +1488,9 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
           if (prevFeeConfig) {
             prevRecord = new FeeRecord({
               student: studentId,
-              class: student.class,
+              class: srcClass,
               section: student.section,
-              academicYear: targetYear,
+              academicYear: srcAy,
               month: prevMonthName,
               monthIndex: prevMonthIndex,
               year: prevActualYear,
@@ -1302,11 +1512,15 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
 
           if (carriedAmount > 0) {
             totalNewlyCarried += carriedAmount;
-            newlyCarriedMonthNames.push(prevRecord.month);
+            const sourceLabel = srcAy === targetYear
+              ? prevRecord.month
+              : `${prevRecord.month} ${prevActualYear} (${srcAy})`;
+            newlyCarriedLabels.push(sourceLabel);
 
             prevRecord.carriedForwardTo = {
               month,
               year: actualYear,
+              academicYear: targetYear,
               amount: (Number(prevRecord.carriedForwardTo?.amount) || 0) + carriedAmount,
               carriedAt: new Date()
             };
@@ -1323,14 +1537,17 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
           .map(s => s.trim())
           .filter(Boolean);
         const mergedMonths = [...existingMonths];
-        newlyCarriedMonthNames.forEach((mName) => {
-          if (!mergedMonths.includes(mName)) mergedMonths.push(mName);
+        newlyCarriedLabels.forEach((mLabel) => {
+          if (!mergedMonths.includes(mLabel)) mergedMonths.push(mLabel);
         });
 
         record.amountDue += totalNewlyCarried;
         record.carriedForwardFrom = {
           month: mergedMonths.join(', '),
           year: actualYear,
+          academicYear: carryTargets.map(t => t.academicYear).every(ay => ay !== targetYear)
+            ? carryTargets[0].academicYear
+            : (record.carriedForwardFrom?.academicYear || targetYear),
           amount: existingCarriedAmount + totalNewlyCarried
         };
       }
@@ -1351,8 +1568,10 @@ const collectMonthlyFeePayment = asyncHandler(async (req, res) => {
       ? record.tuitionFee
       : Math.max(0, record.amountDue - recCarried - recTransport - recOther);
 
+    const fromLabel = record.carriedForwardFrom?.month || '';
+    const hasEmbeddedSession = /\(\d{4}-\d{4}\)/.test(fromLabel);
     const carriedNoteStr = recCarried > 0
-      ? `Includes ₹${recCarried} carried forward from ${record.carriedForwardFrom?.month} ${record.carriedForwardFrom?.year || actualYear}`
+      ? `Includes ₹${recCarried} carried forward from ${fromLabel}${hasEmbeddedSession ? '' : ` ${record.carriedForwardFrom?.year || actualYear}`}`
       : '';
 
     // Compute remaining unpaid dues per category BEFORE this payment

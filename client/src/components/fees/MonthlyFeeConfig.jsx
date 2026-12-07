@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, DollarSign, Save, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import feeService from '../../services/feeService';
+import { SESSION_START_YEARS } from '../../utils/themeConstants';
 import toast from 'react-hot-toast';
 
 const MONTHS = [
@@ -152,7 +153,7 @@ const MonthlyFeeConfig = ({ selectedClass, onClassChange, selectedMonth, onMonth
             onChange={(e) => onYearChange(e.target.value)}
             className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
           >
-            {[2024, 2025, 2026, 2027, 2028].map((y) => (
+            {SESSION_START_YEARS.map((y) => (
               <option key={y} value={y.toString()}>{y}-{y + 1}</option>
             ))}
           </select>

@@ -1,5 +1,14 @@
 import React from 'react';
 
+const getOptionKey = (pm) => pm?.key || String(pm?.monthIndex);
+
+const formatOptionLabel = (pm) => {
+  if (!pm) return '';
+  return pm.isPriorSession
+    ? `${pm.month} ${pm.year} (${pm.academicYear})`
+    : `${pm.month} ${pm.year}`;
+};
+
 const CarryForwardSelector = ({
   priorUnpaidMonths = [],
   selectedCarryMonths = [],
@@ -12,11 +21,12 @@ const CarryForwardSelector = ({
   }
 
   const totalPriorDue = priorUnpaidMonths.reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0);
-  const allSelected = priorUnpaidMonths.every((m) => selectedCarryMonths.includes(m.monthIndex));
+  const allSelected = priorUnpaidMonths.every((m) => selectedCarryMonths.includes(getOptionKey(m)));
 
   if (priorUnpaidMonths.length === 1) {
     const onlyMonth = priorUnpaidMonths[0];
-    const isChecked = selectedCarryMonths.includes(onlyMonth.monthIndex);
+    const onlyKey = getOptionKey(onlyMonth);
+    const isChecked = selectedCarryMonths.includes(onlyKey);
 
     return (
       <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-lg flex items-center gap-2">
@@ -24,11 +34,11 @@ const CarryForwardSelector = ({
           type="checkbox"
           id={`carryForwardSingle_${targetMonthName}`}
           checked={isChecked}
-          onChange={() => onToggleMonth(onlyMonth.monthIndex)}
+          onChange={() => onToggleMonth(onlyKey)}
           className="h-4 w-4 text-navy-900 rounded border-gray-300 focus:ring-navy-900 cursor-pointer"
         />
         <label htmlFor={`carryForwardSingle_${targetMonthName}`} className="text-xs font-bold text-amber-950 cursor-pointer">
-          Include previous due (₹{onlyMonth.unpaidAmount} from {onlyMonth.month}) into {targetMonthName}
+          Include previous due (₹{onlyMonth.unpaidAmount} from {formatOptionLabel(onlyMonth)}) into {targetMonthName}
         </label>
       </div>
     );
@@ -51,10 +61,11 @@ const CarryForwardSelector = ({
 
       <div className="flex flex-wrap gap-2 pl-6">
         {priorUnpaidMonths.map((pm) => {
-          const isChecked = selectedCarryMonths.includes(pm.monthIndex);
+          const itemKey = getOptionKey(pm);
+          const isChecked = selectedCarryMonths.includes(itemKey);
           return (
             <label
-              key={pm.monthIndex}
+              key={itemKey}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors ${
                 isChecked
                   ? 'bg-purple-100 border-purple-300 text-purple-950'
@@ -64,11 +75,12 @@ const CarryForwardSelector = ({
               <input
                 type="checkbox"
                 checked={isChecked}
-                onChange={() => onToggleMonth(pm.monthIndex)}
+                onChange={() => onToggleMonth(itemKey)}
                 className="h-3.5 w-3.5 text-navy-900 rounded border-gray-300 focus:ring-navy-900 cursor-pointer"
               />
               <span>
-                {pm.month} {pm.year}: ₹{pm.unpaidAmount}
+                {pm.month} {pm.year}
+                {pm.isPriorSession ? ` [${pm.academicYear}]` : ''}: ₹{pm.unpaidAmount}
               </span>
             </label>
           );

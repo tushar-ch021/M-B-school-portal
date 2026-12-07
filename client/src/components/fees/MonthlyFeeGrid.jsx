@@ -146,28 +146,47 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
   const [selectedCarryMonths, setSelectedCarryMonths] = useState([]);
 
   const getPriorUnpaidMonths = (item) => {
-    if (!item || item.monthIndex <= 1) return [];
-    return (data?.monthlyMatrix || [])
-      .filter((m) => m.monthIndex < item.monthIndex && m.isConfigured)
-      .map((m) => {
-        const unpaidAmount = Math.max(
-          0,
-          (Number(m.amountDue) || 0) - ((Number(m.amountPaid) || 0) + (Number(m.compensationAmount) || 0))
-        );
-        return {
-          monthIndex: m.monthIndex,
-          month: m.month,
-          year: m.year,
-          unpaidAmount
-        };
-      })
-      .filter((m) => m.unpaidAmount > 0);
+    if (!item) return [];
+    const currentAy = data?.academicYear || academicYear || '';
+
+    // 1. Unpaid dues from prior academic sessions (e.g., Feb/Mar 2026-2027 into April 2027-2028)
+    const priorSessionOptions = (data?.priorSessionUnpaidMonths || []).map((m) => ({
+      ...m,
+      key: m.key || `${m.academicYear}__${m.monthIndex}`,
+      isPriorSession: true
+    }));
+
+    // 2. Unpaid earlier months from the current academic session
+    const currentSessionOptions = item.monthIndex > 1
+      ? (data?.monthlyMatrix || [])
+          .filter((m) => m.monthIndex < item.monthIndex && m.isConfigured)
+          .map((m) => {
+            const unpaidAmount = Math.max(
+              0,
+              (Number(m.amountDue) || 0) - ((Number(m.amountPaid) || 0) + (Number(m.compensationAmount) || 0))
+            );
+            return {
+              key: `${currentAy}__${m.monthIndex}`,
+              academicYear: currentAy,
+              monthIndex: m.monthIndex,
+              month: m.month,
+              year: m.year,
+              unpaidAmount,
+              isPriorSession: false
+            };
+          })
+          .filter((m) => m.unpaidAmount > 0)
+      : [];
+
+    return [...priorSessionOptions, ...currentSessionOptions];
   };
 
   const priorUnpaidMonths = getPriorUnpaidMonths(selectedMonthItem);
-  const selectedCarryItems = priorUnpaidMonths.filter((m) => selectedCarryMonths.includes(m.monthIndex));
+  const selectedCarryItems = priorUnpaidMonths.filter((m) => selectedCarryMonths.includes(m.key || String(m.monthIndex)));
   const selectedCarryTotal = selectedCarryItems.reduce((sum, m) => sum + m.unpaidAmount, 0);
-  const selectedCarryLabel = selectedCarryItems.map((m) => m.month).join(', ');
+  const selectedCarryLabel = selectedCarryItems
+    .map((m) => (m.isPriorSession ? `${m.month} ${m.year} (${m.academicYear})` : m.month))
+    .join(', ');
 
   const totalOtherPaymentSum = Object.values(otherPayInputs).reduce((sum, val) => sum + (Number(val) || 0), 0);
   const hasCarriedDue = selectedCarryTotal > 0 || ((selectedMonthItem?.carriedForwardFrom?.amount || 0) > 0);
@@ -185,23 +204,23 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
     setCarriedPayInput(computed.carried);
   };
 
-  const getCarrySumForSelection = (item, monthIndices) => {
+  const getCarrySumForSelection = (item, selectedKeys) => {
     return getPriorUnpaidMonths(item)
-      .filter((m) => monthIndices.includes(m.monthIndex))
+      .filter((m) => selectedKeys.includes(m.key || String(m.monthIndex)))
       .reduce((sum, m) => sum + m.unpaidAmount, 0);
   };
 
-  const handleToggleCarryMonth = (monthIdx) => {
-    const nextSelected = selectedCarryMonths.includes(monthIdx)
-      ? selectedCarryMonths.filter((id) => id !== monthIdx)
-      : [...selectedCarryMonths, monthIdx].sort((a, b) => a - b);
+  const handleToggleCarryMonth = (carryKey) => {
+    const nextSelected = selectedCarryMonths.includes(carryKey)
+      ? selectedCarryMonths.filter((id) => id !== carryKey)
+      : [...selectedCarryMonths, carryKey];
     setSelectedCarryMonths(nextSelected);
     const compVal = (selectedMonthItem?.month === 'March' && applyCompensation) ? (Number(compensationInput) || 0) : 0;
     applyBreakdownToInputs(selectedMonthItem, getCarrySumForSelection(selectedMonthItem, nextSelected), compVal);
   };
 
   const handleToggleAllCarryMonths = (checked) => {
-    const nextSelected = checked ? priorUnpaidMonths.map((m) => m.monthIndex) : [];
+    const nextSelected = checked ? priorUnpaidMonths.map((m) => m.key || String(m.monthIndex)) : [];
     setSelectedCarryMonths(nextSelected);
     const compVal = (selectedMonthItem?.month === 'March' && applyCompensation) ? (Number(compensationInput) || 0) : 0;
     applyBreakdownToInputs(selectedMonthItem, getCarrySumForSelection(selectedMonthItem, nextSelected), compVal);
@@ -273,8 +292,11 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
         compensationRemark: compRemark,
         paymentMode,
         remark: remark.trim() || `Monthly Fee for ${selectedMonthItem.month}`,
-        carryForwardPreviousDue: selectedCarryMonths.length > 0,
-        carryForwardMonths: selectedCarryMonths
+        carryForwardPreviousDue: selectedCarryItems.length > 0,
+        carryForwardMonths: selectedCarryItems.map((m) => ({
+          academicYear: m.academicYear,
+          monthIndex: m.monthIndex
+        }))
       });
 
       toast.success('Payment recorded successfully!', { id: toastId });
@@ -437,7 +459,8 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
 
                 {carriedOut > 0 && (
                   <div className="mb-2 text-[10px] font-bold text-indigo-950 bg-indigo-50 border border-indigo-200 px-2 py-1 rounded-md">
-                    ↗️ Carried to {item.carriedForwardTo.month}: ₹{carriedOut}
+                    ↗️ Carried to {item.carriedForwardTo.month}
+                    {item.carriedForwardTo.academicYear ? ` (${item.carriedForwardTo.academicYear})` : ''}: ₹{carriedOut}
                   </div>
                 )}
               </div>
