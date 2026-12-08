@@ -221,7 +221,7 @@ const IDCardTemplate = forwardRef(({ student }, ref) => {
             <div style={{ display: 'flex', alignItems: 'baseline', marginBottom: '2px' }}>
               <span style={{ width: '102px', color: '#000000', fontWeight: '900', flexShrink: 0 }}>Address</span>
               <span style={{ margin: '0 4px', fontWeight: '900' }}>:</span>
-              <span style={{ flex: '1', color: '#000000', fontWeight: '900' }}>{student.address?.city || student.address?.current}</span>
+              <span style={{ flex: '1', color: '#000000', fontWeight: '900' }}>{student.address?.city || student.address?.current || 'N/A'}</span>
             </div>
             
             <div style={{ display: 'flex', alignItems: 'baseline', marginTop: '6px' }}>

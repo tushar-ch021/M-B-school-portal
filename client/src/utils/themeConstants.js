@@ -4,6 +4,35 @@ export const SESSION_START_YEARS = Array.from({ length: 12 }, (_, idx) => 2024 +
 // Shared attendance year picker options (2026 through 2036)
 export const ATTENDANCE_YEARS = Array.from({ length: 11 }, (_, idx) => 2026 + idx);
 
+// Format local calendar date as YYYY-MM-DD (avoids UTC midnight shift around 12:00-5:30 AM IST)
+export const getLocalDateString = (date = new Date()) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+// Resolve actual calendar year for an academic month within a YYYY-YYYY session string
+export const getAcademicMonthYear = (academicYearOrStart, monthName) => {
+  const str = String(academicYearOrStart || '').trim();
+  const match = str.match(/^(\d{4})/);
+  const startYear = match ? parseInt(match[1], 10) : new Date().getFullYear();
+  return ['January', 'February', 'March'].includes(monthName) ? startYear + 1 : startYear;
+};
+
+// Format optional residential address without stray commas or dashes
+export const formatStudentAddress = (address, fallback = 'N/A') => {
+  if (!address || typeof address !== 'object') return fallback;
+  const parts = [address.current, address.city, address.state]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean)
+    .join(', ');
+  const pin = typeof address.pincode === 'string' ? address.pincode.trim() : '';
+  if (!parts && !pin) return fallback;
+  if (!parts) return pin;
+  return pin ? `${parts} - ${pin}` : parts;
+};
+
 // Shared Theme Color Tokens for Status Badges (No hardcoded hex codes inline in components)
 
 export const FEE_STATUS_THEME = {

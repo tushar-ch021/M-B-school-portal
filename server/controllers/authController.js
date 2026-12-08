@@ -378,6 +378,24 @@ const getAdminProfile = asyncHandler(async (req, res) => {
   }
 });
 
+const cleanupCloudinaryAsset = async (assetUrl) => {
+  if (!assetUrl) return;
+  try {
+    const parts = assetUrl.split('/upload/');
+    if (parts.length === 2) {
+      const pathParts = parts[1].split('/');
+      const startIndex = pathParts[0].match(/^v\d+$/) ? 1 : 0;
+      const publicIdWithExt = pathParts.slice(startIndex).join('/');
+      const publicId = publicIdWithExt.replace(/\.[^.]+$/, '');
+      if (publicId) {
+        await cloudinary.uploader.destroy(publicId);
+      }
+    }
+  } catch (cleanupErr) {
+    console.error('Failed to clean up old asset from Cloudinary:', cleanupErr);
+  }
+};
+
 // @desc    Upload Principal Signature
 // @route   PUT /api/auth/signature
 // @access  Private
@@ -387,18 +405,22 @@ const uploadSignature = asyncHandler(async (req, res) => {
     throw new Error('Please select a signature image file to upload.');
   }
 
+  const admin = await Admin.findById(req.admin._id);
+  if (!admin) {
+    res.status(404);
+    throw new Error('Admin not found');
+  }
+
   const { uploadAndOptimize } = require('../utils/cloudinaryUpload');
 
-  // Upload to branding folder without face cropping
+  // Upload new signature to branding folder without face cropping
   const uploadResult = await uploadAndOptimize(req.file.buffer, {
     folder: 'br-school/branding',
     isStudentPhoto: false
   });
 
-  const admin = await Admin.findById(req.admin._id);
-  if (!admin) {
-    res.status(404);
-    throw new Error('Admin not found');
+  if (admin.signatureUrl) {
+    await cleanupCloudinaryAsset(admin.signatureUrl);
   }
 
   admin.signatureUrl = uploadResult.url;
@@ -422,22 +444,7 @@ const deleteSignature = asyncHandler(async (req, res) => {
 
   // Clean up the old signature image from Cloudinary to prevent orphaned assets
   if (admin.signatureUrl) {
-    try {
-      const parts = admin.signatureUrl.split('/upload/');
-      if (parts.length === 2) {
-        // Extract public_id by removing file extension from the path segment
-        const pathParts = parts[1].split('/');
-        // Remove version prefix (v1234567890) if present
-        const startIndex = pathParts[0].match(/^v\d+$/) ? 1 : 0;
-        const publicIdWithExt = pathParts.slice(startIndex).join('/');
-        const publicId = publicIdWithExt.replace(/\.[^.]+$/, '');
-        if (publicId) {
-          await cloudinary.uploader.destroy(publicId);
-        }
-      }
-    } catch (cleanupErr) {
-      console.error('Failed to clean up old signature from Cloudinary:', cleanupErr);
-    }
+    await cleanupCloudinaryAsset(admin.signatureUrl);
   }
 
   admin.signatureUrl = '';

@@ -22,11 +22,16 @@ const { validateFields } = require('../middleware/validationMiddleware');
 
 // Custom parser to transform stringified JSON properties and sanitize multipart form bodies
 const parseMultipartJson = (req, res, next) => {
-  if (req.body.address && typeof req.body.address === 'string') {
-    try {
-      req.body.address = JSON.parse(req.body.address);
-    } catch (e) {
-      return res.status(400).json({ message: 'Invalid address JSON format' });
+  if (typeof req.body.address === 'string') {
+    const trimmed = req.body.address.trim();
+    if (!trimmed) {
+      req.body.address = { current: '', city: '', state: '', pincode: '' };
+    } else {
+      try {
+        req.body.address = JSON.parse(trimmed);
+      } catch (e) {
+        return res.status(400).json({ message: 'Invalid address JSON format' });
+      }
     }
   }
   if (req.body.previousSchool && typeof req.body.previousSchool === 'string') {
@@ -56,7 +61,7 @@ const studentIdParamRule = [
 const studentValidationRules = [
   body('serialNo').isString().notEmpty().withMessage('Serial number is required').trim(),
   body('firstName').isString().notEmpty().withMessage('First name is required').trim(),
-  body('lastName').isString().notEmpty().withMessage('Last name is required').trim(),
+  body('lastName').optional({ checkFalsy: true }).isString().trim(),
   body('dob').notEmpty().withMessage('Date of birth is required'),
   body('gender').isIn(['Male', 'Female', 'Other']).withMessage('Gender must be Male, Female or Other'),
   body('class').isString().notEmpty().withMessage('Class is required').trim(),
@@ -88,10 +93,16 @@ const studentValidationRules = [
     .optional({ checkFalsy: true })
     .matches(/^\d{12}$/).withMessage('Aadhar Number must be exactly 12 digits'),
 
-  body('address.current').isString().notEmpty().withMessage('Current address is required').trim(),
-  body('address.city').isString().notEmpty().withMessage('City is required').trim(),
-  body('address.state').isString().notEmpty().withMessage('State is required').trim(),
-  body('address.pincode').isString().notEmpty().withMessage('Pincode is required').trim()
+  body('address').optional(),
+  body('address.current').optional({ checkFalsy: true }).isString().trim(),
+  body('address.city').optional({ checkFalsy: true }).isString().trim(),
+  body('address.state').optional({ checkFalsy: true }).isString().trim(),
+  body('address.pincode')
+    .optional({ checkFalsy: true })
+    .isString()
+    .trim()
+    .matches(/^\d{6}$/)
+    .withMessage('Pincode must be a 6-digit number')
 ];
 
 // Student Index and Admission

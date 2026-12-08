@@ -206,7 +206,7 @@ const FeeReceiptTemplate = forwardRef(({ payment }, ref) => {
               <span className="w-24 font-bold text-gray-950">Address</span>
               <span className="px-1">:</span>
               <span className="flex-1 text-gray-700 leading-tight">
-                {student.address?.current}, {student.address?.city}
+                {[student.address?.current, student.address?.city].filter(Boolean).join(', ') || 'N/A'}
               </span>
             </div>
           </div>

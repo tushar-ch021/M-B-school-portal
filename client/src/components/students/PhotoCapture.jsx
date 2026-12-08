@@ -17,6 +17,7 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
   const [cameraActive, setCameraActive] = useState(false);
   
   const webcamRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const videoConstraints = {
     width: 480,
@@ -30,11 +31,13 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
     if (!file) return;
 
     if (!ALLOWED_RASTER_MIME_TYPES.has((file.type || '').toLowerCase())) {
+      e.target.value = '';
       toast.error('Please select a valid JPEG, PNG, WebP, or GIF image file');
       return;
     }
 
     if (file.size > 15 * 1024 * 1024) {
+      e.target.value = '';
       toast.error('Image is too large (maximum 15MB allowed)');
       return;
     }
@@ -70,6 +73,9 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
   const handleRetake = () => {
     setPreview('');
     onPhotoSelect({ file: null, base64: null });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
     if (mode === 'camera') {
       setCameraActive(true);
     }
@@ -78,7 +84,7 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
   return (
     <div className="flex flex-col items-center gap-4 rounded-lg border border-gray-200 bg-white p-5 shadow-xs">
       <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-        Student Photo Configuration
+        Student Photo (Optional)
       </label>
 
       {/* Mode selectors toggles */}
@@ -178,6 +184,7 @@ const PhotoCapture = ({ onPhotoSelect, initialPreviewUrl = '' }) => {
             <Upload className="h-3.5 w-3.5" />
             Select File
             <input
+              ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp,image/gif"
               className="hidden"

@@ -111,8 +111,8 @@ const getClassAttendanceByDate = asyncHandler(async (req, res) => {
       student: {
         _id: student._id,
         firstName: student.firstName,
-        lastName: student.lastName,
-        fullName: `${student.firstName} ${student.lastName}`,
+        lastName: student.lastName || '',
+        fullName: [student.firstName, student.lastName].filter(Boolean).join(' '),
         serialNo: student.serialNo,
         rollNo: student.rollNo,
         photo: student.photo,
@@ -258,7 +258,7 @@ const getStaffAttendanceByDate = asyncHandler(async (req, res) => {
   const targetDate = normalizeDate(date);
 
   // Fetch all staff / admin accounts
-  const staffList = await Admin.find().select('name email signatureUrl').sort({ name: 1 });
+  const staffList = await Admin.find().select('name email role signatureUrl').sort({ name: 1 });
 
   // Fetch existing attendance records for staff on targetDate
   const attendanceRecords = await Attendance.find({
@@ -277,7 +277,8 @@ const getStaffAttendanceByDate = asyncHandler(async (req, res) => {
       staff: {
         _id: staff._id,
         name: staff.name,
-        email: staff.email
+        email: staff.email,
+        role: staff.role || 'Staff'
       },
       status: record ? record.status : 'Unmarked',
       remark: record ? record.remark : '',
@@ -406,7 +407,7 @@ const getMonthWiseAttendance = asyncHandler(async (req, res) => {
     }
     subjectInfo = {
       id: student._id,
-      name: `${student.firstName} ${student.lastName}`,
+      name: [student.firstName, student.lastName].filter(Boolean).join(' '),
       serialNo: student.serialNo,
       rollNo: student.rollNo,
       class: student.class,
@@ -671,8 +672,8 @@ const getClassMonthlyRegister = asyncHandler(async (req, res) => {
       student: {
         _id: st._id,
         firstName: st.firstName,
-        lastName: st.lastName,
-        fullName: `${st.firstName} ${st.lastName}`,
+        lastName: st.lastName || '',
+        fullName: [st.firstName, st.lastName].filter(Boolean).join(' '),
         serialNo: st.serialNo,
         rollNo: st.rollNo || '-',
         fatherName: st.fatherName || '',

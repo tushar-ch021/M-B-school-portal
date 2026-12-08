@@ -36,7 +36,8 @@ const TransferCertificates = () => {
     setExporting(true);
     const toastId = toast.loading('Compiling transfer certificate PDF...');
     try {
-      const filename = `TC_${selectedRecord.firstName}_${selectedRecord.lastName}_${selectedRecord.tcNumber}.pdf`;
+      const nameSlug = [selectedRecord.firstName, selectedRecord.lastName].filter(Boolean).join('_');
+      const filename = `TC_${nameSlug}_${selectedRecord.tcNumber}.pdf`;
       await downloadPDF(printRef.current, filename, { useA4: true });
       toast.success('TC PDF document downloaded', { id: toastId });
     } catch (err) {
@@ -52,18 +53,6 @@ const TransferCertificates = () => {
       const data = await studentService.getTCRecords(search);
       const recordList = Array.isArray(data) ? data : [];
       setRecords(recordList);
-
-      // Auto-sync Class & Section filter if searching
-      if (search.trim() && recordList.length > 0) {
-        const topClass = recordList[0].lastClassAttended || recordList[0].class || '';
-        const topSec = recordList[0].section || '';
-        if (topClass && topClass !== selectedClass) {
-          setSelectedClass(topClass);
-        }
-        if (topSec !== undefined && topSec !== selectedSection) {
-          setSelectedSection(topSec);
-        }
-      }
     } catch (err) {
       toast.error('Failed to load Transfer Certificate log records');
     } finally {
@@ -182,6 +171,7 @@ const TransferCertificates = () => {
       <DataTable
         columns={columns}
         data={records.filter((r) => {
+          if (search.trim()) return true;
           const stClass = r.lastClassAttended || r.class || '';
           const stSec = r.section || '';
           if (selectedClass && stClass.toLowerCase() !== selectedClass.toLowerCase()) return false;

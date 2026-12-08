@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { getLocalDateString } from '../utils/themeConstants';
 import { getStaffAttendanceByDate, markStaffAttendanceBulk, addStaffMember } from '../services/attendanceService';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import StatCard from '../components/common/StatCard';
@@ -9,7 +10,7 @@ import toast from 'react-hot-toast';
 
 const StaffAttendance = () => {
   const [activeTab, setActiveTab] = useState('mark'); // 'mark' | 'monthly'
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [attendanceData, setAttendanceData] = useState([]);
@@ -54,8 +55,10 @@ const StaffAttendance = () => {
   }, [selectedDate]);
 
   useEffect(() => {
-    fetchStaffAttendance();
-  }, [fetchStaffAttendance]);
+    if (activeTab === 'mark') {
+      fetchStaffAttendance();
+    }
+  }, [activeTab, fetchStaffAttendance]);
 
   const handleAddStaffSubmit = async (e) => {
     e.preventDefault();
@@ -240,11 +243,18 @@ const StaffAttendance = () => {
 
       {/* Staff Marking Table */}
       <div className="rounded-card border border-gray-200 bg-white shadow-flat overflow-hidden">
-        <div className="p-4 bg-gray-50/70 border-b border-gray-200 flex items-center justify-between">
-          <h3 className="font-bold text-navy-900 text-sm flex items-center gap-2">
-            <FileText className="h-4 w-4 text-navy-600" />
-            Staff Roster ({selectedDate})
-          </h3>
+        <div className="p-4 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-bold text-navy-900 text-sm flex items-center gap-2">
+              <FileText className="h-4 w-4 text-navy-600" />
+              Staff Roster ({selectedDate})
+            </h3>
+            {attendanceData.some((item) => item.status === 'Unmarked') && (
+              <p className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                Note: Staff members marked "Unmarked" will default to Present when you save attendance.
+              </p>
+            )}
+          </div>
           <button
             onClick={handleSaveAttendance}
             disabled={saving || loading || attendanceData.length === 0}
@@ -280,7 +290,14 @@ const StaffAttendance = () => {
                   return (
                     <tr key={staff._id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="py-3.5 px-4 font-bold text-gray-900">
-                        {staff.name}
+                        <div className="flex items-center gap-2">
+                          <span>{staff.name}</span>
+                          {status === 'Unmarked' && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              Unmarked (Defaults Present)
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 text-gray-500">
                         {staff.email}

@@ -31,17 +31,10 @@ const IDCards = () => {
         setStudents(studentList);
         
         if (studentList.length > 0) {
-          // Auto-sync Class & Section filter to match top search result if searching
-          if (search.trim()) {
-            if (studentList[0].class && studentList[0].class !== selectedClass) {
-              setSelectedClass(studentList[0].class);
-            }
-            if (studentList[0].section !== undefined && studentList[0].section !== selectedSection) {
-              setSelectedSection(studentList[0].section || '');
-            }
-          }
-          const exists = studentList.find(s => s._id === selectedStudent?._id);
-          setSelectedStudent(exists || studentList[0]);
+          setSelectedStudent((prev) => {
+            const exists = studentList.find(s => s._id === prev?._id);
+            return exists || studentList[0];
+          });
         } else {
           setSelectedStudent(null);
         }

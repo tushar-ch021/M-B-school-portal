@@ -1,11 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import studentService from '../services/studentService';
 import { getCertificates, deleteCertificate } from '../services/certificateService';
 import CertificateGenerator from '../components/certificate/CertificateGenerator';
+import CertificateTemplate from '../components/certificate/CertificateTemplate';
 import ClassSectionFilter from '../components/common/ClassSectionFilter';
 import SearchBar from '../components/common/SearchBar';
 import LoadingSpinner from '../components/common/LoadingSpinner';
-import { Award, FileText, Trash2, Search } from 'lucide-react';
+import Modal from '../components/common/Modal';
+import ConfirmDialog from '../components/common/ConfirmDialog';
+import { downloadPDF } from '../utils/generatePDF';
+import { printElement } from '../utils/printElement';
+import { Award, FileText, Trash2, Search, Eye, Printer, Download } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const Certificates = () => {
@@ -13,6 +18,7 @@ const Certificates = () => {
 
   // Student selection state
   const [students, setStudents] = useState([]);
+  const [totalStudentsCount, setTotalStudentsCount] = useState(0);
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [selectedClass, setSelectedClass] = useState('');
   const [selectedSection, setSelectedSection] = useState('');
@@ -25,6 +31,11 @@ const Certificates = () => {
   const [issuedClass, setIssuedClass] = useState('');
   const [issuedSection, setIssuedSection] = useState('');
   const [issuedSearch, setIssuedSearch] = useState('');
+  const [revokeTarget, setRevokeTarget] = useState(null);
+  const [revoking, setRevoking] = useState(false);
+  const [previewCert, setPreviewCert] = useState(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const previewRef = useRef(null);
 
   // Fetch students based on filters
   useEffect(() => {
@@ -33,23 +44,17 @@ const Certificates = () => {
       className: searchQuery.trim() ? '' : selectedClass,
       section: searchQuery.trim() ? '' : selectedSection,
       search: searchQuery,
-      limit: 100
+      limit: 1000
     })
       .then((res) => {
         const stList = res?.students || res?.data?.students || [];
         setStudents(stList);
+        setTotalStudentsCount(res?.totalCount ?? res?.data?.totalCount ?? stList.length);
         if (stList.length > 0) {
-          // Auto-sync Class & Section filter to match top search result if searching
-          if (searchQuery.trim()) {
-            if (stList[0].class && stList[0].class !== selectedClass) {
-              setSelectedClass(stList[0].class);
-            }
-            if (stList[0].section !== undefined && stList[0].section !== selectedSection) {
-              setSelectedSection(stList[0].section || '');
-            }
-          }
-          const exists = stList.find((s) => s._id === selectedStudent?._id);
-          setSelectedStudent(exists || stList[0]);
+          setSelectedStudent((prev) => {
+            const exists = stList.find((s) => s._id === prev?._id);
+            return exists || stList[0];
+          });
         } else {
           setSelectedStudent(null);
         }
@@ -77,14 +82,38 @@ const Certificates = () => {
     }
   }, [activeTab]);
 
-  const handleDeleteCertificate = async (id) => {
-    if (!window.confirm('Are you sure you want to revoke this certificate?')) return;
+  const handleConfirmRevoke = async () => {
+    if (!revokeTarget) return;
+    setRevoking(true);
     try {
-      await deleteCertificate(id);
+      await deleteCertificate(revokeTarget._id);
       toast.success('Certificate revoked successfully');
+      setRevokeTarget(null);
       fetchIssuedCertificates();
     } catch (err) {
       toast.error('Failed to revoke certificate');
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  const handlePrintPreview = () => {
+    if (!previewCert) return;
+    printElement(previewRef.current, `Certificate_${previewCert.certificateNo || 'record'}`);
+  };
+
+  const handleDownloadPreviewPdf = async () => {
+    if (!previewCert || exportingPdf) return;
+    setExportingPdf(true);
+    const toastId = toast.loading('Generating high-resolution Certificate PDF...');
+    try {
+      const filename = `Certificate_${previewCert.certificateNo || previewCert._id}.pdf`;
+      await downloadPDF(previewRef.current, filename, { useA4: true });
+      toast.success('Certificate PDF downloaded successfully', { id: toastId });
+    } catch (err) {
+      toast.error('Failed to export PDF', { id: toastId });
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -173,18 +202,21 @@ const Certificates = () => {
               <div className="py-6 flex justify-center"><LoadingSpinner /></div>
             ) : students.length > 0 ? (
               <div className="space-y-1.5 pt-2 border-t border-gray-100">
-                <label className="text-xs font-bold text-navy-900 uppercase tracking-wider">
-                  Select Student:
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-navy-900 uppercase tracking-wider">
+                    Select Student:
+                  </label>
+                  {totalStudentsCount > students.length && (
+                    <span className="text-[11px] text-amber-700 font-semibold">
+                      Showing first {students.length} of {totalStudentsCount} students — narrow by Class or Search.
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto p-1">
                   {students.map((st) => (
                     <button
                       key={st._id}
-                      onClick={() => {
-                        setSelectedStudent(st);
-                        if (st.class) setSelectedClass(st.class);
-                        if (st.section !== undefined) setSelectedSection(st.section || '');
-                      }}
+                      onClick={() => setSelectedStudent(st)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
                         selectedStudent?._id === st._id
                           ? 'bg-navy-900 text-white border-navy-900 shadow-xs'
@@ -203,6 +235,7 @@ const Certificates = () => {
 
           {/* Certificate Generator UI */}
           <CertificateGenerator
+            key={selectedStudent?._id || 'none'}
             student={selectedStudent}
             onCertificateSaved={() => {
               // optional callback
@@ -282,13 +315,22 @@ const Certificates = () => {
                           {new Date(cert.issueDate).toLocaleDateString()}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <button
-                            onClick={() => handleDeleteCertificate(cert._id)}
-                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-md transition-colors"
-                            title="Revoke Certificate"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              onClick={() => setPreviewCert(cert)}
+                              className="p-1.5 text-navy-900 hover:bg-navy-50 rounded-md transition-colors"
+                              title="View / Print Certificate"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => setRevokeTarget(cert)}
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-md transition-colors"
+                              title="Revoke Certificate"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -299,6 +341,58 @@ const Certificates = () => {
           </div>
         </div>
       )}
+      {/* Issued Certificate View / Print Modal */}
+      <Modal
+        isOpen={!!previewCert}
+        onClose={() => setPreviewCert(null)}
+        title={`Certificate Preview — ${previewCert?.certificateNo || ''}`}
+        size="lg"
+      >
+        <div className="space-y-4">
+          <div className="flex justify-end gap-2 no-print">
+            <button
+              onClick={handlePrintPreview}
+              className="flex items-center gap-2 rounded-lg bg-navy-900 px-4 py-2 text-xs font-bold text-white shadow-premium hover:bg-navy-800 transition-colors"
+            >
+              <Printer className="h-4 w-4" />
+              Print
+            </button>
+            <button
+              onClick={handleDownloadPreviewPdf}
+              disabled={exportingPdf}
+              className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" />
+              {exportingPdf ? 'Generating PDF...' : 'Download PDF'}
+            </button>
+          </div>
+          {previewCert && (
+            <div className="overflow-x-auto bg-gray-50/50 p-4 border border-gray-200 rounded-lg">
+              <CertificateTemplate
+                ref={previewRef}
+                student={previewCert.student || { firstName: 'Deleted', lastName: 'Student' }}
+                category={previewCert.category}
+                title={previewCert.title}
+                reasonText={previewCert.reasonText}
+                certificateNo={previewCert.certificateNo}
+                issueDate={previewCert.issueDate}
+                signatureUrl={previewCert.issuedBy?.signatureUrl}
+              />
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Confirm Certificate Revocation */}
+      <ConfirmDialog
+        isOpen={!!revokeTarget}
+        onClose={() => setRevokeTarget(null)}
+        onConfirm={handleConfirmRevoke}
+        title="Revoke Certificate"
+        message={`Are you sure you want to revoke certificate ${revokeTarget?.certificateNo || ''}? This action cannot be undone.`}
+        confirmText="Revoke Certificate"
+        loading={revoking}
+      />
     </div>
   );
 };

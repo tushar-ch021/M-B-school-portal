@@ -11,6 +11,7 @@ import {
   Printer,
   Calculator
 } from 'lucide-react';
+import { formatStudentAddress } from '../../utils/themeConstants';
 
 const StudentProfile = ({ 
   student, 
@@ -98,7 +99,7 @@ const StudentProfile = ({
             </span>
             <span className="flex items-center gap-1.5">
               <MapPin className="h-4.5 w-4.5 text-schoolGreen-800" />
-              {student.address?.city}, {student.address?.state}
+              {[student.address?.city, student.address?.state].filter(Boolean).join(', ') || 'Address N/A'}
             </span>
           </div>
         </div>
@@ -320,7 +321,7 @@ const StudentProfile = ({
             <div>
               <h4 className="text-xs font-semibold text-gray-400">Residential Address</h4>
               <p className="mt-1 font-medium text-gray-900 leading-relaxed">
-                {student.address?.current}, {student.address?.city}, {student.address?.state} - {student.address?.pincode}
+                {formatStudentAddress(student.address)}
               </p>
             </div>
             <div className="border-t border-gray-100 pt-3 flex items-center gap-4">

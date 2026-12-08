@@ -62,15 +62,15 @@ const studentSchema = new mongoose.Schema(
     photo: {
       url: {
         type: String,
-        required: [true, 'Student photo is required']
+        default: ''
       },
       thumbnailUrl: {
         type: String,
-        required: true
+        default: ''
       },
       publicId: {
         type: String,
-        required: true
+        default: ''
       }
     },
     firstName: {
@@ -80,8 +80,8 @@ const studentSchema = new mongoose.Schema(
     },
     lastName: {
       type: String,
-      required: [true, 'Please enter last name'],
-      trim: true
+      trim: true,
+      default: ''
     },
     dob: {
       type: Date,
@@ -160,23 +160,23 @@ const studentSchema = new mongoose.Schema(
     address: {
       current: {
         type: String,
-        required: [true, 'Please enter current address'],
-        trim: true
+        trim: true,
+        default: ''
       },
       city: {
         type: String,
-        required: [true, 'Please enter city'],
-        trim: true
+        trim: true,
+        default: ''
       },
       state: {
         type: String,
-        required: [true, 'Please enter state'],
-        trim: true
+        trim: true,
+        default: ''
       },
       pincode: {
         type: String,
-        required: [true, 'Please enter pincode'],
-        trim: true
+        trim: true,
+        default: ''
       }
     },
     contactNo: {
@@ -304,7 +304,7 @@ studentSchema.index({ isRemoved: 1, removedAt: -1 });
 
 // Query helpers/Virtuals if needed
 studentSchema.virtual('fullName').get(function () {
-  return `${this.firstName} ${this.lastName}`;
+  return [this.firstName, this.lastName].filter(Boolean).join(' ');
 });
 
 module.exports = mongoose.model('Student', studentSchema);

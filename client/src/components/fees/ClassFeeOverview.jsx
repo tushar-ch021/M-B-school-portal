@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Users, CheckCircle2, AlertCircle, Clock, Search, DollarSign, Wallet, Edit2 } from 'lucide-react';
 import feeService from '../../services/feeService';
-import { FEE_STATUS_THEME } from '../../utils/themeConstants';
+import { FEE_STATUS_THEME, getAcademicMonthYear } from '../../utils/themeConstants';
 import { computeMonthlyCategoryBreakdown, computePaymentInputValues } from '../../utils/feeBreakdown';
 import LoadingSpinner from '../common/LoadingSpinner';
 import Modal from '../common/Modal';
@@ -46,6 +46,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
   const [savingFee, setSavingFee] = useState(false);
 
   const targetAcademicYear = academicYear || `${selectedYear}-${Number(selectedYear) + 1}`;
+  const displayCalendarYear = data?.year || getAcademicMonthYear(targetAcademicYear, selectedMonth);
 
   const fetchClassOverview = useCallback(() => {
     if (!selectedClass || !selectedMonth) return;
@@ -149,6 +150,9 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
   const [otherPayInputs, setOtherPayInputs] = useState({});
   const [carriedPayInput, setCarriedPayInput] = useState('0');
   const [selectedCarryMonths, setSelectedCarryMonths] = useState([]);
+  const [applyCompensation, setApplyCompensation] = useState(false);
+  const [compensationInput, setCompensationInput] = useState('');
+  const [compensationRemarkInput, setCompensationRemarkInput] = useState('');
 
   const priorUnpaidMonths = activeStudent?.priorUnpaidMonths || [];
   const selectedCarryItems = priorUnpaidMonths.filter((m) => selectedCarryMonths.includes(m.key || String(m.monthIndex)));
@@ -161,10 +165,11 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
   const hasCarriedDue = selectedCarryTotal > 0 || ((activeStudent?.carriedForwardFrom?.amount || 0) > 0);
   const totalPaymentSum = (Number(tuitionPayInput) || 0) + (Number(transportPayInput) || 0) + totalOtherPaymentSum + (hasCarriedDue ? (Number(carriedPayInput) || 0) : 0);
 
-  const applyClassBreakdownInputs = (stItem, carryDueVal) => {
+  const applyClassBreakdownInputs = (stItem, carryDueVal, compVal = 0) => {
     const computed = computePaymentInputValues(stItem, stItem?.student || {}, {
       includeCarryForward: carryDueVal > 0,
-      prevMonthDue: carryDueVal
+      prevMonthDue: carryDueVal,
+      compensationAmount: compVal
     });
     setTuitionPayInput(computed.tuition);
     setTransportPayInput(computed.transport);
@@ -180,7 +185,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
     const nextTotal = priorUnpaidMonths
       .filter((m) => nextSelected.includes(m.key || String(m.monthIndex)))
       .reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0);
-    applyClassBreakdownInputs(activeStudent, nextTotal);
+    const compVal = (selectedMonth === 'March' && applyCompensation) ? (Number(compensationInput) || 0) : 0;
+    applyClassBreakdownInputs(activeStudent, nextTotal, compVal);
   };
 
   const handleToggleAllCarryMonths = (checked) => {
@@ -189,18 +195,37 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
     const nextTotal = checked
       ? priorUnpaidMonths.reduce((sum, m) => sum + (Number(m.unpaidAmount) || 0), 0)
       : 0;
-    applyClassBreakdownInputs(activeStudent, nextTotal);
+    const compVal = (selectedMonth === 'March' && applyCompensation) ? (Number(compensationInput) || 0) : 0;
+    applyClassBreakdownInputs(activeStudent, nextTotal, compVal);
+  };
+
+  const handleCompensationToggle = (e) => {
+    const isChecked = e.target.checked;
+    setApplyCompensation(isChecked);
+    if (!isChecked) {
+      setCompensationInput('');
+      setCompensationRemarkInput('');
+      applyClassBreakdownInputs(activeStudent, selectedCarryTotal, 0);
+    }
+  };
+
+  const handleCompensationAmountChange = (val) => {
+    setCompensationInput(val);
+    applyClassBreakdownInputs(activeStudent, selectedCarryTotal, Number(val) || 0);
   };
 
   const handleOpenPaymentModal = (stItem) => {
     if (!data?.isConfigured) {
-      toast.error(`Fee for Class ${selectedClass} (${selectedMonth} ${selectedYear}) has not been set by admin yet.`);
+      toast.error(`Fee for Class ${selectedClass} (${selectedMonth} ${displayCalendarYear}) has not been set by admin yet.`);
       return;
     }
     setActiveStudent(stItem);
     setSelectedCarryMonths([]);
+    setApplyCompensation(false);
+    setCompensationInput('');
+    setCompensationRemarkInput('');
 
-    applyClassBreakdownInputs(stItem, 0);
+    applyClassBreakdownInputs(stItem, 0, 0);
 
     setPaymentMode('Cash');
     setRemark('');
@@ -209,13 +234,23 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
 
   const handleCollectSubmit = async (e) => {
     e.preventDefault();
-    if (!activeStudent || totalPaymentSum <= 0) {
-      toast.error('Please enter a valid non-zero payment amount across fee categories');
+    const compAmount = (selectedMonth === 'March' && applyCompensation) ? (Number(compensationInput) || 0) : 0;
+    const compRemark = (selectedMonth === 'March' && applyCompensation) ? compensationRemarkInput.trim() : '';
+
+    if (!activeStudent || (totalPaymentSum <= 0 && compAmount <= 0)) {
+      toast.error('Please enter a valid payment amount or compensation amount');
+      return;
+    }
+
+    const activePriorSettled = (activeStudent.amountPaid || 0) + (activeStudent.compensationAmount || 0);
+    const activeRemaining = Math.max(0, ((activeStudent.amountDue || 0) + selectedCarryTotal) - activePriorSettled);
+    if (totalPaymentSum + compAmount > activeRemaining + 0.01) {
+      toast.error(`Total payment and waiver (₹${totalPaymentSum + compAmount}) cannot exceed remaining dues (₹${activeRemaining})`);
       return;
     }
 
     setSubmitting(true);
-    const toastId = toast.loading(`Recording ₹${totalPaymentSum} payment...`);
+    const toastId = toast.loading(`Recording ${totalPaymentSum > 0 ? `₹${totalPaymentSum}` : 'settlement'} for ${selectedMonth}...`);
 
     try {
       const res = await feeService.collectMonthlyFeePayment({
@@ -232,6 +267,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
           paid: Number(otherPayInputs[category]) || 0
         })),
         carriedPaid: Number(carriedPayInput) || 0,
+        compensationAmount: compAmount,
+        compensationRemark: compRemark,
         paymentMode,
         remark: remark.trim() || `Monthly Fee for ${selectedMonth}`,
         carryForwardPreviousDue: selectedCarryItems.length > 0,
@@ -245,7 +282,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
 
       const priorSettled = (activeStudent.amountPaid || 0) + (activeStudent.compensationAmount || 0);
       const openingDues = Math.max(0, ((activeStudent.amountDue || 0) + selectedCarryTotal) - priorSettled);
-      const remainingBalance = Math.max(0, openingDues - totalPaymentSum);
+      const remainingBalance = Math.max(0, openingDues - totalPaymentSum - compAmount);
 
       setSuccessReceiptData(res?.payment ? { ...res.payment, student: activeStudent.student } : {
         student: activeStudent.student,
@@ -254,6 +291,8 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         totalDues: openingDues,
         totalReceived: totalPaymentSum,
         totalBalance: remainingBalance,
+        compensationAmount: compAmount,
+        compensationRemark: compRemark,
         amountPaid: totalPaymentSum,
         paymentMode,
         date: new Date(),
@@ -365,7 +404,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
       {!isConfigured && (
         <div className="bg-amber-50 border border-amber-200 p-4 rounded-card text-center space-y-1">
           <p className="text-xs font-bold text-amber-900">
-            ⚠️ Fee for Class {selectedClass} ({selectedMonth} {selectedYear}) has not been configured yet.
+            ⚠️ Fee for Class {selectedClass} ({selectedMonth} {displayCalendarYear}) has not been configured yet.
           </p>
           <p className="text-[11px] text-amber-800">
             Use the form above to set the monthly fee amount. Payment collection is disabled until a fee amount is configured.
@@ -479,7 +518,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         <Modal
           isOpen={paymentModalOpen}
           onClose={() => setPaymentModalOpen(false)}
-          title={`Collect Fee — ${activeStudent.student.firstName} ${activeStudent.student.lastName} (${selectedMonth} ${selectedYear})`}
+          title={`Collect Fee — ${activeStudent.student.firstName} ${activeStudent.student.lastName} (${selectedMonth} ${displayCalendarYear})`}
           size="md"
         >
           <form onSubmit={handleCollectSubmit} className="space-y-4">
@@ -580,6 +619,79 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
               onToggleAll={handleToggleAllCarryMonths}
               targetMonthName={selectedMonth}
             />
+
+            {/* March Month Special Compensation / Concession Section */}
+            {selectedMonth === 'March' && (
+              <div className="bg-amber-50/90 border-2 border-amber-300 rounded-xl p-3.5 space-y-3 shadow-xs">
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    id="classMarchCompensationCheck"
+                    checked={applyCompensation}
+                    onChange={handleCompensationToggle}
+                    className="h-4 w-4 text-navy-900 rounded border-amber-400 focus:ring-navy-900 cursor-pointer"
+                  />
+                  <label htmlFor="classMarchCompensationCheck" className="text-xs font-black text-amber-950 cursor-pointer flex items-center gap-1.5">
+                    <span>🏷️ Apply March Month Fee Compensation / Concession</span>
+                  </label>
+                </div>
+
+                {applyCompensation && (
+                  <div className="space-y-3 pt-2 border-t border-amber-200">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-900 uppercase tracking-wider mb-1">
+                          Compensation Amount (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="e.g. 500"
+                          value={compensationInput}
+                          onChange={(e) => handleCompensationAmountChange(e.target.value)}
+                          className="w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-950 focus:border-navy-900 focus:ring-1 focus:ring-navy-900 shadow-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-900 uppercase tracking-wider mb-1">
+                          Source / Authority of Compensation *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Approved by Principal / Director"
+                          value={compensationRemarkInput}
+                          onChange={(e) => setCompensationRemarkInput(e.target.value)}
+                          className="w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs text-amber-950 focus:border-navy-900 focus:ring-1 focus:ring-navy-900 shadow-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="bg-white/90 rounded-lg p-2.5 text-[11px] font-bold text-amber-950 flex flex-wrap items-center justify-between gap-2 border border-amber-300 shadow-xs">
+                      {(() => {
+                        const modalRemaining = Math.max(
+                          0,
+                          ((activeStudent.amountDue || 0) + selectedCarryTotal) -
+                            ((activeStudent.amountPaid || 0) + (activeStudent.compensationAmount || 0))
+                        );
+                        return (
+                          <>
+                            <div>
+                              <span>Original Due: <span className="font-extrabold text-navy-900">₹{modalRemaining}</span></span>
+                              <span className="mx-2 text-amber-500">|</span>
+                              <span>Waiver: <span className="font-extrabold text-rose-700">-₹{Number(compensationInput) || 0}</span></span>
+                            </div>
+                            <div className="text-xs font-black text-schoolGreen-900 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-300">
+                              Net Collectible: ₹{Math.max(0, modalRemaining - (Number(compensationInput) || 0))}
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Itemized Payment Category Inputs */}
             <div className="space-y-3 bg-gray-50 p-3.5 rounded-xl border border-gray-200">
@@ -686,7 +798,7 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
               />
             </div>
 
-            {totalPaymentSum <= 0 && (
+            {totalPaymentSum <= 0 && (!applyCompensation || Number(compensationInput) <= 0) && (
               <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-semibold flex items-center gap-2">
                 <span>ℹ️</span>
                 <span>This month's fee is already fully settled or has no remaining due. To record a payment, enter an amount in the category fields above.</span>
@@ -704,10 +816,10 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
               </button>
               <button
                 type="submit"
-                disabled={submitting || totalPaymentSum <= 0}
+                disabled={submitting || (totalPaymentSum <= 0 && (!applyCompensation || Number(compensationInput) <= 0))}
                 className="flex-1 rounded-lg bg-navy-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-navy-800 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
-                {submitting ? 'Recording...' : 'Submit Payment'}
+                {submitting ? 'Recording...' : (totalPaymentSum <= 0 && (!applyCompensation || Number(compensationInput) <= 0)) ? 'No Dues Pending (₹0)' : 'Submit Payment'}
               </button>
             </div>
           </form>
@@ -719,13 +831,13 @@ const ClassFeeOverview = ({ selectedClass, selectedSection, selectedMonth, selec
         <Modal
           isOpen={editFeeModalOpen}
           onClose={() => setEditFeeModalOpen(false)}
-          title={`Set Monthly Fee — ${editStudentItem.student.firstName} ${editStudentItem.student.lastName} (${selectedMonth} ${selectedYear})`}
+          title={`Set Monthly Fee — ${editStudentItem.student.firstName} ${editStudentItem.student.lastName} (${selectedMonth} ${displayCalendarYear})`}
           size="md"
         >
           <form onSubmit={handleSaveEditFeeSubmit} className="space-y-4">
             <div className="bg-navy-50 p-3.5 rounded-lg border border-navy-100 text-xs space-y-1">
               <p className="text-navy-900 font-semibold">
-                Set custom monthly fee for <span className="font-bold">{editStudentItem.student.firstName} {editStudentItem.student.lastName}</span> for <span className="font-bold">{selectedMonth} {selectedYear}</span>.
+                Set custom monthly fee for <span className="font-bold">{editStudentItem.student.firstName} {editStudentItem.student.lastName}</span> for <span className="font-bold">{selectedMonth} {displayCalendarYear}</span>.
               </p>
               <p className="text-gray-500 text-[11px]">
                 This overrides the class default fee for this student for this month.

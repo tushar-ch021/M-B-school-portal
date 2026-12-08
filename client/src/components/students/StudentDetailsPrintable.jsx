@@ -1,6 +1,7 @@
 import React, { forwardRef } from 'react';
 import { User, Phone, MapPin, School, Info, Heart } from 'lucide-react';
 import { useBranding } from '../../utils/brandingConfig';
+import { formatStudentAddress } from '../../utils/themeConstants';
 
 const StudentDetailsPrintable = forwardRef(({ student }, ref) => {
   const { branding } = useBranding();
@@ -166,7 +167,7 @@ const StudentDetailsPrintable = forwardRef(({ student }, ref) => {
               <tr>
                 <td className="bg-gray-50 font-bold border border-gray-200 px-2.5 py-1">Permanent Address</td>
                 <td className="border border-gray-200 px-2.5 py-1" colSpan={3}>
-                  {student.address?.current}, {student.address?.city}, {student.address?.state} - {student.address?.pincode}
+                  {formatStudentAddress(student.address)}
                 </td>
               </tr>
               <tr>

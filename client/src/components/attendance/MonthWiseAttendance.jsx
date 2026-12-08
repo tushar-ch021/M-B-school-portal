@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getMonthWiseAttendance } from '../../services/attendanceService';
 import studentService from '../../services/studentService';
 import API from '../../services/api';
-import { ATTENDANCE_YEARS } from '../../utils/themeConstants';
+import { printElement } from '../../utils/printElement';
+import { getLocalDateString, ATTENDANCE_YEARS } from '../../utils/themeConstants';
 import ClassSectionFilter from '../common/ClassSectionFilter';
 import ClassAttendanceRegister from './ClassAttendanceRegister';
 import LoadingSpinner from '../common/LoadingSpinner';
@@ -66,7 +67,7 @@ const MonthWiseAttendance = ({ initialType = 'student', initialId = '', fixedTyp
   const fetchStudents = useCallback(async () => {
     if (type !== 'student') return;
     try {
-      const res = await studentService.getStudents({ className: selectedClass, section: selectedSection, limit: 200 });
+      const res = await studentService.getStudents({ className: selectedClass, section: selectedSection, limit: 1000 });
       const studentArr = res?.students || res?.data?.students || [];
       setStudents(studentArr);
       if (studentArr.length > 0) {
@@ -83,7 +84,7 @@ const MonthWiseAttendance = ({ initialType = 'student', initialId = '', fixedTyp
   const fetchStaff = useCallback(async () => {
     if (type !== 'staff') return;
     try {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getLocalDateString();
       const res = await API.get('/attendance/staff', { params: { date: todayStr } });
       const records = res?.data?.data?.records || res?.data?.records || [];
       const staffArr = records.map(r => ({
@@ -139,7 +140,12 @@ const MonthWiseAttendance = ({ initialType = 'student', initialId = '', fixedTyp
   }, [selectedEntityId, selectedMonth, selectedYear, fetchMonthlyAttendance]);
 
   const handlePrint = () => {
-    window.print();
+    if (printRef.current) {
+      const monthName = MONTH_OPTIONS.find(m => m.value === selectedMonth)?.name || selectedMonth;
+      printElement(printRef.current, `Attendance_${type}_${subject?.name || 'Sheet'}_${monthName}_${selectedYear}`);
+    } else {
+      window.print();
+    }
   };
 
   const getStatusBadge = (status, isSunday) => {

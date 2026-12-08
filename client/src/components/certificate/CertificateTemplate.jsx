@@ -81,10 +81,15 @@ const CertificateTemplate = forwardRef(({ student, category, title, reasonText, 
             </div>
           </div>
 
-          <div className="text-right shrink-0 mt-1">
+          <div className="text-right shrink-0 mt-1 space-y-1">
             <span className="inline-block px-3 py-1 bg-[#0B2545] text-amber-300 text-[10px] font-bold tracking-widest uppercase rounded-xs shadow-xs">
               {category || 'OFFICIAL RECOGNITION'}
             </span>
+            {certificateNo && (
+              <p className="text-[10px] font-mono font-bold text-[#0B2545] tracking-wider">
+                No: {certificateNo}
+              </p>
+            )}
           </div>
         </div>
 

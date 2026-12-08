@@ -35,16 +35,6 @@ const RemovedStudents = () => {
         studentsList = data.students;
       }
       setStudents(studentsList);
-
-      // Auto-sync Class & Section filter to match top search result if searching
-      if (search.trim() && studentsList.length > 0) {
-        if (studentsList[0].class && studentsList[0].class !== selectedClass) {
-          setSelectedClass(studentsList[0].class);
-        }
-        if (studentsList[0].section !== undefined && studentsList[0].section !== selectedSection) {
-          setSelectedSection(studentsList[0].section || '');
-        }
-      }
     } catch (err) {
       toast.error('Failed to load removed students');
     } finally {

@@ -3,6 +3,8 @@ const Student = require('../models/Student');
 const FeePayment = require('../models/FeePayment');
 const FeeRecord = require('../models/FeeRecord');
 const MonthlyFee = require('../models/MonthlyFee');
+const Attendance = require('../models/Attendance');
+const Certificate = require('../models/Certificate');
 const { uploadAndOptimize } = require('../utils/cloudinaryUpload');
 const { decodeAndValidateBase64Image } = require('../utils/imageValidator');
 const { generateStudentSerial } = require('../utils/serialNoGenerator');
@@ -12,6 +14,19 @@ const asyncHandler = require('../utils/asyncHandler');
 
 // Escape special regex characters to prevent ReDoS attacks
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Normalize optional student residential address object
+const normalizeAddressData = (rawAddress, fallback = { current: '', city: '', state: '', pincode: '' }) => {
+  if (!rawAddress || typeof rawAddress !== 'object') {
+    return fallback;
+  }
+  return {
+    current: typeof rawAddress.current === 'string' ? rawAddress.current.trim() : '',
+    city: typeof rawAddress.city === 'string' ? rawAddress.city.trim() : '',
+    state: typeof rawAddress.state === 'string' ? rawAddress.state.trim() : '',
+    pincode: typeof rawAddress.pincode === 'string' ? rawAddress.pincode.trim() : ''
+  };
+};
 
 // @desc    Admit a new student
 // @route   POST /api/students
@@ -26,28 +41,32 @@ const admitStudent = asyncHandler(async (req, res) => {
     fileBuffer = decodeAndValidateBase64Image(req.body.photoBase64);
   }
 
-  if (!fileBuffer) {
-    res.status(400);
-    throw new Error('Please upload or capture a student photo');
+  // Photo is optional; upload to Cloudinary only when provided
+  let photoUpload = { url: '', thumbnailUrl: '', publicId: '' };
+  if (fileBuffer) {
+    photoUpload = await uploadAndOptimize(fileBuffer, {
+      folder: 'br-school/students',
+      isStudentPhoto: true
+    });
   }
-
-  // Upload photo via optimization utility
-  const photoUpload = await uploadAndOptimize(fileBuffer, {
-    folder: 'br-school/students',
-    isStudentPhoto: true
-  });
 
   // Extract student attributes from request body
   // Support nested address string parse if sent as JSON string in multipart/form-data
   let addressData = req.body.address;
   if (typeof addressData === 'string') {
-    try {
-      addressData = JSON.parse(addressData);
-    } catch (e) {
-      res.status(400);
-      throw new Error('Invalid address format');
+    const trimmed = addressData.trim();
+    if (!trimmed) {
+      addressData = {};
+    } else {
+      try {
+        addressData = JSON.parse(trimmed);
+      } catch (e) {
+        res.status(400);
+        throw new Error('Invalid address format');
+      }
     }
   }
+  addressData = normalizeAddressData(addressData);
 
   let previousSchoolData = req.body.previousSchool;
   if (typeof previousSchoolData === 'string') {
@@ -91,6 +110,7 @@ const admitStudent = asyncHandler(async (req, res) => {
     transportRoute,
     apaarId,
     aadharNo,
+    panNumber,
     nationality,
     fatherQualification,
     motherQualification,
@@ -128,6 +148,7 @@ const admitStudent = asyncHandler(async (req, res) => {
     serialNo: finalSerialNo,
     apaarId: apaarId || '',
     aadharNo: aadharNo || '',
+    panNumber: panNumber || '',
     nationality: nationality || 'Indian',
     fatherQualification: fatherQualification || '',
     motherQualification: motherQualification || '',
@@ -143,7 +164,7 @@ const admitStudent = asyncHandler(async (req, res) => {
       publicId: photoUpload.publicId
     },
     firstName,
-    lastName,
+    lastName: typeof lastName === 'string' ? lastName.trim() : '',
     dob,
     gender,
     bloodGroup: bloodGroup || '',
@@ -198,7 +219,7 @@ const getStudents = asyncHandler(async (req, res) => {
       {
         $expr: {
           $regexMatch: {
-            input: { $concat: ['$firstName', ' ', '$lastName'] },
+            input: { $concat: ['$firstName', ' ', { $ifNull: ['$lastName', ''] }] },
             regex: safeSearch,
             options: 'i'
           }
@@ -303,13 +324,21 @@ const updateStudent = asyncHandler(async (req, res) => {
   // Extract payload fields
   let addressData = req.body.address;
   if (typeof addressData === 'string') {
-    try {
-      addressData = JSON.parse(addressData);
-    } catch (e) {
-      res.status(400);
-      throw new Error('Invalid address format');
+    const trimmed = addressData.trim();
+    if (!trimmed) {
+      addressData = {};
+    } else {
+      try {
+        addressData = JSON.parse(trimmed);
+      } catch (e) {
+        res.status(400);
+        throw new Error('Invalid address format');
+      }
     }
   }
+  const normalizedAddress = addressData !== undefined
+    ? normalizeAddressData(addressData, student.address)
+    : student.address;
 
   let previousSchoolData = req.body.previousSchool;
   if (typeof previousSchoolData === 'string') {
@@ -362,6 +391,7 @@ const updateStudent = asyncHandler(async (req, res) => {
     serialNo: updatedSerialNo,
     apaarId: req.body.apaarId !== undefined ? req.body.apaarId : student.apaarId,
     aadharNo: req.body.aadharNo !== undefined ? req.body.aadharNo : student.aadharNo,
+    panNumber: req.body.panNumber !== undefined ? req.body.panNumber : student.panNumber,
     nationality: req.body.nationality !== undefined ? req.body.nationality : student.nationality,
     fatherQualification: req.body.fatherQualification !== undefined ? req.body.fatherQualification : student.fatherQualification,
     motherQualification: req.body.motherQualification !== undefined ? req.body.motherQualification : student.motherQualification,
@@ -369,7 +399,7 @@ const updateStudent = asyncHandler(async (req, res) => {
     email: req.body.email !== undefined ? req.body.email : student.email,
     siblings: siblingsData || student.siblings,
     firstName: req.body.firstName || student.firstName,
-    lastName: req.body.lastName || student.lastName,
+    lastName: req.body.lastName !== undefined ? String(req.body.lastName).trim() : student.lastName,
     dob: req.body.dob || student.dob,
     gender: req.body.gender || student.gender,
     bloodGroup: req.body.bloodGroup !== undefined ? req.body.bloodGroup : student.bloodGroup,
@@ -385,7 +415,7 @@ const updateStudent = asyncHandler(async (req, res) => {
     motherOccupation: req.body.motherOccupation !== undefined ? req.body.motherOccupation : student.motherOccupation,
     motherPhone: req.body.motherPhone || student.motherPhone,
     guardianName: req.body.guardianName !== undefined ? req.body.guardianName : student.guardianName,
-    address: addressData || student.address,
+    address: normalizedAddress,
     contactNo: req.body.contactNo || student.contactNo,
     category: req.body.category || student.category,
     previousSchool: previousSchoolData || student.previousSchool,
@@ -405,43 +435,58 @@ const updateStudent = asyncHandler(async (req, res) => {
 
   const classChanged = req.body.class !== undefined && req.body.class !== student.class;
   const sectionChanged = req.body.section !== undefined && req.body.section !== student.section;
+  const transportChanged =
+    (req.body.usesTransport !== undefined && isTransport !== student.usesTransport) ||
+    (req.body.transportFee !== undefined && transport !== (student.transportFee ?? 0));
 
   if (classChanged || sectionChanged) {
     // 1. Cascade update class and section in Attendance records
-    await mongoose.model('Attendance').updateMany(
+    await Attendance.updateMany(
       { student: student._id, type: 'student' },
       { $set: { class: fieldsToUpdate.class, section: fieldsToUpdate.section } }
     );
+  }
 
-    // 2. Cascade update class and section in FeeRecord, and recalculate amountDue for unpaid records
-    const feeRecords = await FeeRecord.find({ student: student._id });
+  if (classChanged || sectionChanged || transportChanged) {
+    // 2. Scope FeeRecord updates strictly to the student's current academic session
+    const currentAcademicYear = updatedStudent.academicYear || student.academicYear;
+    const feeRecords = await FeeRecord.find({
+      student: student._id,
+      ...(currentAcademicYear ? { academicYear: currentAcademicYear } : {})
+    });
+
     for (const record of feeRecords) {
       record.class = fieldsToUpdate.class;
       record.section = fieldsToUpdate.section;
 
       if ((Number(record.amountPaid) || 0) === 0 && (Number(record.compensationAmount) || 0) === 0 && (Number(record.carriedForwardTo?.amount) || 0) === 0) {
-        const feeConfig = await MonthlyFee.findOne({
-          class: fieldsToUpdate.class,
-          academicYear: record.academicYear,
-          monthIndex: record.monthIndex
-        }) || await MonthlyFee.findOne({
-          class: fieldsToUpdate.class,
-          month: record.month,
-          year: record.year
-        });
+        let targetTuition = record.tuitionFee || 0;
+        if (classChanged) {
+          const feeConfig = await MonthlyFee.findOne({
+            class: fieldsToUpdate.class,
+            academicYear: record.academicYear,
+            monthIndex: record.monthIndex
+          }) || await MonthlyFee.findOne({
+            class: fieldsToUpdate.class,
+            month: record.month,
+            year: record.year
+          });
+          targetTuition = feeConfig ? feeConfig.amountDue : targetTuition;
+        }
 
-        const targetTuition = feeConfig ? feeConfig.amountDue : (record.tuitionFee || 0);
-        const transport = fieldsToUpdate.usesTransport ? (fieldsToUpdate.transportFee || 0) : 0;
+        const nextTransport = fieldsToUpdate.usesTransport ? (fieldsToUpdate.transportFee || 0) : 0;
         const other = record.otherFee || 0;
         const carried = record.carriedForwardFrom?.amount || 0;
 
         record.tuitionFee = targetTuition;
-        record.transportFee = transport;
-        record.amountDue = targetTuition + transport + other + carried;
+        record.transportFee = nextTransport;
+        record.amountDue = targetTuition + nextTransport + other + carried;
       }
       await record.save();
     }
   }
+
+  invalidateDashboardCache();
 
   res.status(200).json(updatedStudent);
 });
@@ -464,13 +509,25 @@ const deleteStudent = asyncHandler(async (req, res) => {
     });
   }
 
-  // Cascade delete all associated fee payment records to prevent orphaned documents
-  await FeePayment.deleteMany({ student: student._id }).catch((err) => {
-    console.error('Failed to cascade delete fee payments for student:', err);
-  });
+  // Cascade delete all associated student records to prevent orphaned documents
+  await Promise.all([
+    FeePayment.deleteMany({ student: student._id }).catch((err) => {
+      console.error('Failed to cascade delete fee payments for student:', err);
+    }),
+    FeeRecord.deleteMany({ student: student._id }).catch((err) => {
+      console.error('Failed to cascade delete fee records for student:', err);
+    }),
+    Attendance.deleteMany({ student: student._id, type: 'student' }).catch((err) => {
+      console.error('Failed to cascade delete attendance records for student:', err);
+    }),
+    Certificate.deleteMany({ student: student._id }).catch((err) => {
+      console.error('Failed to cascade delete certificates for student:', err);
+    })
+  ]);
 
   await student.deleteOne();
-  res.status(200).json({ success: true, message: 'Student record, associated fee payments, and photo asset deleted successfully' });
+  invalidateDashboardCache();
+  res.status(200).json({ success: true, message: 'Student record, associated fee records, attendance, certificates, and photo asset deleted successfully' });
 });
 
 // @desc    Soft-remove a student (mark as removed with reason)
@@ -532,7 +589,7 @@ const getRemovedStudents = asyncHandler(async (req, res) => {
       {
         $expr: {
           $regexMatch: {
-            input: { $concat: ['$firstName', ' ', '$lastName'] },
+            input: { $concat: ['$firstName', ' ', { $ifNull: ['$lastName', ''] }] },
             regex: safeSearch,
             options: 'i'
           }

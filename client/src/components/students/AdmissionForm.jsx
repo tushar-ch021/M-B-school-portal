@@ -4,8 +4,11 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { admissionSchema } from '../../utils/validators';
 import PhotoCapture from './PhotoCapture';
 import studentService from '../../services/studentService';
+import { getLocalDateString } from '../../utils/themeConstants';
 import { ArrowRight, Save, ShieldAlert, Sparkles, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
+
+const SERIAL_PLACEHOLDERS = new Set(['MBPS-2', 'MBPS-', 'MBPS']);
 
 const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) => {
   const [selectedPhoto, setSelectedPhoto] = useState({ file: null, base64: null });
@@ -34,7 +37,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
         section: 'A',
         rollNo: '',
         academicYear: `${year}-${year + 1}`,
-        admissionDate: new Date().toISOString().split('T')[0],
+        admissionDate: getLocalDateString(),
         fatherName: '',
         fatherOccupation: '',
         fatherPhone: '',
@@ -50,6 +53,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
         transportRoute: '',
         apaarId: '',
         aadharNo: '',
+        panNumber: '',
         nationality: 'Indian',
         fatherQualification: '',
         motherQualification: '',
@@ -173,7 +177,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
     }
 
     // If it's just the prefix stub "MBPS-2" or shorter and not yet a full serial, don't show duplicate error
-    if (trimmed === 'MBPS-2' || trimmed === 'MBPS-' || trimmed === 'MBPS') {
+    if (SERIAL_PLACEHOLDERS.has(trimmed)) {
       setSerialStatus({ checking: false, available: false, error: null, existingStudent: null });
       return;
     }
@@ -233,6 +237,18 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
   };
 
   const onFormSubmit = (data) => {
+    const trimmedSerial = (data.serialNo || '').trim();
+    const isUnchangedExistingSerial =
+      initialData?.serialNo && initialData.serialNo.trim().toUpperCase() === trimmedSerial.toUpperCase();
+    if (!isUnchangedExistingSerial && SERIAL_PLACEHOLDERS.has(trimmedSerial)) {
+      setError('serialNo', {
+        type: 'manual',
+        message: 'Please enter a complete serial number or click Generate'
+      });
+      toast.error('Please enter a complete serial number or click Generate.');
+      return;
+    }
+
     // Prevent submit if serial number already exists or is being checked
     if (serialStatus.error) {
       toast.error('Serial number already exists. Please choose a different serial number or click Generate.');
@@ -243,11 +259,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
       return;
     }
 
-    // Photo validation is required for new admissions
-    if (!initialData && !selectedPhoto.file && !selectedPhoto.base64) {
-      toast.error('Student photo is required to complete admission registration.');
-      return;
-    }
+    // Photo is optional for new and edited admissions
     
     // Construct FormData to support file upload streams
     const formData = new FormData();
@@ -378,7 +390,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
                 {errors.firstName && <span className="text-xs text-red-500">{errors.firstName.message}</span>}
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700">Last Name *</label>
+                <label className="block text-xs font-semibold text-gray-700">Last Name (Optional)</label>
                 <input
                   type="text"
                   {...register('lastName')}
@@ -657,14 +669,14 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
             </div>
           </div>
 
-          {/* Section 4: Address Details */}
+          {/* Section 4: Address Details (Optional) */}
           <div className="rounded-card border border-gray-200 bg-white p-6 shadow-flat">
             <h3 className="mb-4 text-sm font-bold text-navy-900 border-b border-gray-100 pb-2 uppercase tracking-wider">
-              4. Address Specifications
+              4. Address Specifications (Optional)
             </h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-gray-700">Current Street Address *</label>
+                <label className="block text-xs font-semibold text-gray-700">Current Street Address</label>
                 <input
                   type="text"
                   {...register('address.current')}
@@ -673,7 +685,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
                 {errors.address?.current && <span className="text-xs text-red-500">{errors.address.current.message}</span>}
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700">City *</label>
+                <label className="block text-xs font-semibold text-gray-700">City</label>
                 <input
                   type="text"
                   {...register('address.city')}
@@ -682,7 +694,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
                 {errors.address?.city && <span className="text-xs text-red-500">{errors.address.city.message}</span>}
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700">State *</label>
+                <label className="block text-xs font-semibold text-gray-700">State</label>
                 <input
                   type="text"
                   {...register('address.state')}
@@ -691,7 +703,7 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
                 {errors.address?.state && <span className="text-xs text-red-500">{errors.address.state.message}</span>}
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700">Pincode *</label>
+                <label className="block text-xs font-semibold text-gray-700">Pincode</label>
                 <input
                   type="text"
                   maxLength={6}
@@ -841,9 +853,9 @@ const AdmissionForm = ({ onSubmit, initialData = null, isSubmitting = false }) =
             <div className="mt-6 rounded-lg bg-navy-50 p-4 border border-navy-100 flex gap-3 text-navy-900">
               <ShieldAlert className="h-5 w-5 shrink-0 text-navy-900" />
               <div className="text-xs space-y-1">
-                <p className="font-bold">Required Fields Note</p>
+                <p className="font-bold">Admission Note</p>
                 <p className="text-gray-500">
-                  Please make sure to supply parent phone contacts and a clean student face photo. The photo will be scaled for physical printing.
+                  Please ensure parent contact details are accurate. Student photo and address specifications are optional and can be added later.
                 </p>
               </div>
             </div>

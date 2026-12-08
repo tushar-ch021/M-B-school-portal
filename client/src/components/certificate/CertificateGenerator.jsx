@@ -3,6 +3,7 @@ import CertificateTemplate from './CertificateTemplate';
 import { createCertificate } from '../../services/certificateService';
 import { downloadPDF } from '../../utils/generatePDF';
 import { printElement } from '../../utils/printElement';
+import { getLocalDateString } from '../../utils/themeConstants';
 import { Printer, Download, Award, ShieldCheck, Check } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
@@ -14,10 +15,14 @@ const CertificateGenerator = ({ student, onCertificateSaved }) => {
   const [category, setCategory] = useState('Sports');
   const [title, setTitle] = useState('Certificate of Merit');
   const [reasonText, setReasonText] = useState('For outstanding achievement and active participation in the Annual Inter-House Sports Meet.');
-  const [issueDate, setIssueDate] = useState(new Date().toISOString().split('T')[0]);
+  const [issueDate, setIssueDate] = useState(() => getLocalDateString());
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [savedCertificateNo, setSavedCertificateNo] = useState('');
+
+  useEffect(() => {
+    setSavedCertificateNo('');
+  }, [student?._id]);
 
   // Preset templates per category
   useEffect(() => {
@@ -89,7 +94,8 @@ const CertificateGenerator = ({ student, onCertificateSaved }) => {
     setExporting(true);
     const toastId = toast.loading('Generating high-resolution Certificate PDF...');
     try {
-      const filename = `Certificate_${student.firstName}_${student.lastName}_${category}.pdf`;
+      const nameSlug = [student.firstName, student.lastName].filter(Boolean).join('_');
+      const filename = `Certificate_${nameSlug}_${category}.pdf`;
       await downloadPDF(componentRef.current, filename, { useA4: true });
       toast.success('Certificate PDF downloaded successfully', { id: toastId });
     } catch (err) {
@@ -123,14 +129,17 @@ const CertificateGenerator = ({ student, onCertificateSaved }) => {
 
         {/* Selected Student Summary */}
         <div className="bg-navy-50/50 p-3 rounded-lg border border-navy-100/30 flex items-center gap-3">
-          <img
-            src={student.photo?.url || '/default-avatar.png'}
-            alt={student.firstName}
-            className="h-10 w-10 rounded-full object-cover border border-navy-200"
-            onError={(e) => {
-              e.target.src = 'https://via.placeholder.com/40?text=ST';
-            }}
-          />
+          {student.photo?.thumbnailUrl || student.photo?.url ? (
+            <img
+              src={student.photo.thumbnailUrl || student.photo.url}
+              alt={student.firstName}
+              className="h-10 w-10 rounded-full object-cover border border-navy-200"
+            />
+          ) : (
+            <div className="h-10 w-10 rounded-full bg-navy-100 border border-navy-200 flex items-center justify-center text-xs font-bold text-navy-900 shrink-0">
+              {`${student.firstName?.[0] || ''}${student.lastName?.[0] || ''}`.toUpperCase() || 'ST'}
+            </div>
+          )}
           <div>
             <p className="text-xs font-bold text-navy-900">{student.firstName} {student.lastName}</p>
             <p className="text-[10px] text-gray-500">Class {student.class}-{student.section} | Roll: {student.rollNo || '-'}</p>

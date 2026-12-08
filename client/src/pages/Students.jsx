@@ -49,16 +49,6 @@ const Students = () => {
       setStudents(stList);
       setTotalPages(data.totalPages || 1);
       setTotalCount(data.totalCount || 0);
-
-      // Auto-sync Class & Section filter to match top search result if searching
-      if (search.trim() && stList.length > 0) {
-        if (stList[0].class && stList[0].class !== selectedClass) {
-          setSelectedClass(stList[0].class);
-        }
-        if (stList[0].section !== undefined && stList[0].section !== selectedSection) {
-          setSelectedSection(stList[0].section || '');
-        }
-      }
     } catch (err) {
       toast.error('Failed to query students records from database');
     } finally {

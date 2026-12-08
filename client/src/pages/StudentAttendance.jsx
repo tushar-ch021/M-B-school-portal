@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { getLocalDateString } from '../utils/themeConstants';
 import { 
   getClassAttendanceByDate, 
   markStudentAttendanceBulk, 
@@ -31,7 +32,7 @@ const StudentAttendance = () => {
   // Mark Attendance State
   const [selectedClass, setSelectedClass] = useState('10th');
   const [selectedSection, setSelectedSection] = useState('A');
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [attendanceData, setAttendanceData] = useState([]);
@@ -81,14 +82,16 @@ const StudentAttendance = () => {
   }, [selectedClass, selectedSection, selectedDate]);
 
   useEffect(() => {
-    fetchClassAttendance();
-  }, [fetchClassAttendance]);
+    if (activeTab === 'mark') {
+      fetchClassAttendance();
+    }
+  }, [activeTab, fetchClassAttendance]);
 
   // Fetch student options filtered by Class & Section for reporting
   useEffect(() => {
     const fetchStudentsForReport = async () => {
       try {
-        const response = await studentService.getStudents({ className: reportClass, section: reportSection, limit: 200 });
+        const response = await studentService.getStudents({ className: reportClass, section: reportSection, limit: 1000 });
         const stList = response?.students || response?.data?.students || [];
         setStudentsList(stList);
         if (stList.length > 0) {
@@ -243,9 +246,14 @@ const StudentAttendance = () => {
       {/* TAB 1: CLASS MONTH-WISE ATTENDANCE REGISTER */}
       {activeTab === 'monthly' && (
         <ClassAttendanceRegister 
-          initialClass={selectedClass} 
-          initialSection={selectedSection}
-          onSwitchToDailyMark={() => setActiveTab('mark')}
+          selectedClass={selectedClass}
+          selectedSection={selectedSection}
+          onClassChange={setSelectedClass}
+          onSectionChange={setSelectedSection}
+          onSwitchToDailyMark={() => {
+            setSelectedDate(getLocalDateString());
+            setActiveTab('mark');
+          }}
         />
       )}
 
@@ -322,11 +330,18 @@ const StudentAttendance = () => {
 
           {/* Student Marking Table */}
           <div className="rounded-card border border-gray-200 bg-white shadow-flat overflow-hidden">
-            <div className="p-4 bg-gray-50/70 border-b border-gray-200 flex items-center justify-between">
-              <h3 className="font-bold text-navy-900 text-sm flex items-center gap-2">
-                <FileText className="h-4 w-4 text-navy-600" />
-                Class {selectedClass} - Section {selectedSection} Roster ({selectedDate})
-              </h3>
+            <div className="p-4 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-navy-900 text-sm flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-navy-600" />
+                  Class {selectedClass} - Section {selectedSection} Roster ({selectedDate})
+                </h3>
+                {attendanceData.some((item) => item.status === 'Unmarked') && (
+                  <p className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                    Note: Students marked "Unmarked" will default to Present when you save attendance.
+                  </p>
+                )}
+              </div>
               <button
                 onClick={handleSaveAttendance}
                 disabled={saving || loading || attendanceData.length === 0}
@@ -366,16 +381,26 @@ const StudentAttendance = () => {
                           </td>
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-3">
-                              <img
-                                src={student.photo?.thumbnailUrl || student.photo?.url || '/default-avatar.png'}
-                                alt={student.fullName}
-                                className="h-8 w-8 rounded-full object-cover border border-gray-200"
-                                onError={(e) => {
-                                  e.target.src = 'https://via.placeholder.com/40?text=ST';
-                                }}
-                              />
-                              <div>
-                                <p className="font-bold text-gray-900">{student.fullName}</p>
+                              {student.photo?.thumbnailUrl || student.photo?.url ? (
+                                <img
+                                  src={student.photo.thumbnailUrl || student.photo.url}
+                                  alt={student.fullName}
+                                  className="h-8 w-8 rounded-full object-cover border border-gray-200"
+                                />
+                              ) : (
+                                <div className="h-8 w-8 rounded-full bg-navy-50 border border-navy-100 flex items-center justify-center text-[10px] font-bold text-navy-900 shrink-0">
+                                  {(student.firstName?.[0] || student.fullName?.[0] || 'S').toUpperCase()}
+                                </div>
+                              )}
+                               <div>
+                                <div className="flex items-center gap-2">
+                                  <p className="font-bold text-gray-900">{student.fullName}</p>
+                                  {status === 'Unmarked' && (
+                                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                      Unmarked (Defaults Present)
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-[10px] text-gray-400">SR: {student.serialNo}</p>
                               </div>
                             </div>
@@ -527,14 +552,17 @@ const StudentAttendance = () => {
               {/* Student Overview Header Card */}
               <div className="rounded-card border border-navy-100 bg-navy-50/40 p-5 flex flex-col md:flex-row items-center justify-between gap-6">
                 <div className="flex items-center gap-4">
-                  <img
-                    src={historyData.student.photo?.url || '/default-avatar.png'}
-                    alt={historyData.student.firstName}
-                    className="h-14 w-14 rounded-full object-cover border-2 border-navy-900 shadow-xs"
-                    onError={(e) => {
-                      e.target.src = 'https://via.placeholder.com/60?text=ST';
-                    }}
-                  />
+                  {historyData.student.photo?.url ? (
+                    <img
+                      src={historyData.student.photo.url}
+                      alt={historyData.student.firstName}
+                      className="h-14 w-14 rounded-full object-cover border-2 border-navy-900 shadow-xs"
+                    />
+                  ) : (
+                    <div className="h-14 w-14 rounded-full bg-navy-100 border-2 border-navy-900 shadow-xs flex items-center justify-center text-sm font-black text-navy-900 shrink-0">
+                      {`${historyData.student.firstName?.[0] || ''}${historyData.student.lastName?.[0] || ''}`.toUpperCase() || 'ST'}
+                    </div>
+                  )}
                   <div>
                     <h3 className="text-lg font-black text-navy-900">
                       {historyData.student.firstName} {historyData.student.lastName}

@@ -15,8 +15,13 @@ const Topbar = ({ toggleSidebar }) => {
     const path = location.pathname;
     if (path === '/') return 'Dashboard Overview';
     if (path === '/students') return 'Students Database';
+    if (path === '/students/removed') return 'Removed Students Archive';
     if (path.includes('/admission/new')) return 'New Admission Enrollment';
+    if (path.includes('/admission/preview/')) return 'Admission Preview';
     if (path.includes('/students/profile/')) return 'Student Profile Details';
+    if (path === '/attendance/student') return 'Student Attendance';
+    if (path === '/attendance/staff') return 'Staff Attendance';
+    if (path === '/certificates') return 'Certificate Management';
     if (path === '/id-cards') return 'ID Cards Center';
     if (path === '/tc') return 'Transfer Certificates Portal';
     if (path === '/fees') return `${branding.schoolName} Monthly Fee Management`;

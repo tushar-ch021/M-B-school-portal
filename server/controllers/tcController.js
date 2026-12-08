@@ -1,5 +1,6 @@
 const Student = require('../models/Student');
 const { generateTCNo } = require('../utils/serialNoGenerator');
+const { invalidateDashboardCache } = require('./feeController');
 const asyncHandler = require('../utils/asyncHandler');
 
 // Escape special regex characters to prevent ReDoS attacks
@@ -27,6 +28,11 @@ const issueTC = asyncHandler(async (req, res) => {
     throw new Error('Student record not found');
   }
 
+  if (student.isRemoved) {
+    res.status(400);
+    throw new Error('Cannot issue Transfer Certificate for a removed student. Restore the student first.');
+  }
+
   if (student.tcIssued) {
     res.status(400);
     throw new Error('Transfer Certificate has already been issued for this student');
@@ -49,6 +55,7 @@ const issueTC = asyncHandler(async (req, res) => {
   if (apaarId !== undefined) student.apaarId = apaarId.trim();
 
   await student.save();
+  invalidateDashboardCache();
 
   res.status(200).json(student);
 });
@@ -71,7 +78,7 @@ const getTCRecords = asyncHandler(async (req, res) => {
       {
         $expr: {
           $regexMatch: {
-            input: { $concat: ['$firstName', ' ', '$lastName'] },
+            input: { $concat: ['$firstName', ' ', { $ifNull: ['$lastName', ''] }] },
             regex: safeSearch,
             options: 'i'
           }

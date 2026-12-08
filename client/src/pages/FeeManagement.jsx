@@ -40,6 +40,7 @@ const FeeManagement = () => {
   const [selectedYear, setSelectedYear] = useState(getDefaultSessionStartYear);
 
   const [students, setStudents] = useState([]);
+  const [totalStudentsCount, setTotalStudentsCount] = useState(0);
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [monthlyStudentId, setMonthlyStudentId] = useState(studentIdParam || '');
   const [initialSyncing, setInitialSyncing] = useState(!!studentIdParam);
@@ -92,12 +93,13 @@ const FeeManagement = () => {
       className: search.trim() ? '' : selectedClass,
       section: search.trim() ? '' : selectedSection,
       search,
-      limit: 500
+      limit: 1000
     })
       .then((res) => {
         if (cancelled) return;
         const stList = res?.students || res?.data?.students || [];
         setStudents(stList);
+        setTotalStudentsCount(res?.totalCount ?? res?.data?.totalCount ?? stList.length);
         if (stList.length > 0) {
           setMonthlyStudentId((prevId) => {
             const exists = stList.some(st => st._id === prevId);
@@ -159,12 +161,17 @@ const FeeManagement = () => {
       key: 'name',
       render: (st) => (
         <div className="flex items-center gap-3">
-          <img
-            src={st.photo?.thumbnailUrl || st.photo?.url || '/default-avatar.png'}
-            alt={`${st.firstName} ${st.lastName}`}
-            className="h-8 w-8 rounded-full object-cover border border-gray-200"
-            onError={(e) => { e.target.src = 'https://via.placeholder.com/40?text=ST'; }}
-          />
+          {st.photo?.thumbnailUrl || st.photo?.url ? (
+            <img
+              src={st.photo.thumbnailUrl || st.photo.url}
+              alt={`${st.firstName} ${st.lastName}`}
+              className="h-8 w-8 rounded-full object-cover border border-gray-200"
+            />
+          ) : (
+            <div className="h-8 w-8 rounded-full bg-navy-50 border border-navy-100 flex items-center justify-center text-[10px] font-bold text-navy-900 shrink-0">
+              {`${st.firstName?.[0] || ''}${st.lastName?.[0] || ''}`.toUpperCase() || 'ST'}
+            </div>
+          )}
           <div>
             <p className="font-bold text-gray-900">{st.firstName} {st.lastName}</p>
             <p className="text-[10px] text-gray-400">Roll: {st.rollNo || '-'}</p>
@@ -355,15 +362,7 @@ const FeeManagement = () => {
                 </label>
                 <select
                   value={monthlyStudentId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setMonthlyStudentId(id);
-                    const selected = students.find(s => s._id === id);
-                    if (selected) {
-                      if (selected.class) setSelectedClass(selected.class);
-                      if (selected.section !== undefined) setSelectedSection(selected.section || '');
-                    }
-                  }}
+                  onChange={(e) => setMonthlyStudentId(e.target.value)}
                   className="w-full sm:max-w-md rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-900 focus:border-navy-900 focus:ring-1 focus:ring-navy-900"
                 >
                   {students.map((st) => (
@@ -403,6 +402,11 @@ const FeeManagement = () => {
             loading={loadingStudents}
             emptyMessage="No active students found in this class segment."
           />
+          {totalStudentsCount > students.length && (
+            <p className="text-xs text-amber-700 font-semibold">
+              Showing first {students.length} of {totalStudentsCount} matching students. Filter by Class/Section or use Search to locate specific records.
+            </p>
+          )}
         </div>
       )}
 

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getClassMonthlyRegister, markStudentAttendanceBulk } from '../../services/attendanceService';
 import { useBranding } from '../../utils/brandingConfig';
-import { ATTENDANCE_YEARS } from '../../utils/themeConstants';
+import { ATTENDANCE_YEARS, getLocalDateString } from '../../utils/themeConstants';
 import { printElement } from '../../utils/printElement';
 import ClassSectionFilter from '../common/ClassSectionFilter';
 import LoadingSpinner from '../common/LoadingSpinner';
@@ -41,11 +41,19 @@ const MONTH_OPTIONS = [
 const ClassAttendanceRegister = ({ 
   initialClass = '10th', 
   initialSection = 'A',
+  selectedClass: controlledClass,
+  selectedSection: controlledSection,
+  onClassChange,
+  onSectionChange,
   onSwitchToDailyMark = null
 }) => {
   const { branding } = useBranding();
-  const [selectedClass, setSelectedClass] = useState(initialClass);
-  const [selectedSection, setSelectedSection] = useState(initialSection);
+  const [internalClass, setInternalClass] = useState(initialClass);
+  const [internalSection, setInternalSection] = useState(initialSection);
+  const selectedClass = controlledClass !== undefined ? controlledClass : internalClass;
+  const selectedSection = controlledSection !== undefined ? controlledSection : internalSection;
+  const setSelectedClass = onClassChange || setInternalClass;
+  const setSelectedSection = onSectionChange || setInternalSection;
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [searchQuery, setSearchQuery] = useState('');
@@ -283,7 +291,7 @@ const ClassAttendanceRegister = ({
     );
   };
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateString();
 
   return (
     <div className="space-y-6">

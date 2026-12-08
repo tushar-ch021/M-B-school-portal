@@ -6,9 +6,7 @@ import StudentProfile from '../components/students/StudentProfile';
 import AdmissionForm from '../components/students/AdmissionForm';
 import FeeHistoryTable from '../components/fees/FeeHistoryTable';
 import Modal from '../components/common/Modal';
-import FeeCollectionForm from '../components/fees/FeeCollectionForm';
 import FeeReceiptTemplate from '../components/fees/FeeReceiptTemplate';
-import UpdateDuesModal from '../components/fees/UpdateDuesModal';
 import TCGenerator from '../components/tc/TCGenerator';
 import IDCardGenerator from '../components/idcard/IDCardGenerator';
 import StudentDetailsPrintable from '../components/students/StudentDetailsPrintable';
@@ -31,8 +29,6 @@ const StudentProfilePage = () => {
   const [submitting, setSubmitting] = useState(false);
 
   // Modal display toggles
-  const [collectFeeOpen, setCollectFeeOpen] = useState(false);
-  const [updateDuesOpen, setUpdateDuesOpen] = useState(false);
   const [issueTCOpen, setIssueTCOpen] = useState(false);
   const [idCardOpen, setIdCardOpen] = useState(false);
   const [detailsPrintOpen, setDetailsPrintOpen] = useState(false);
@@ -59,7 +55,8 @@ const StudentProfilePage = () => {
     setExporting(true);
     const toastId = toast.loading('Compiling fee receipt PDF...');
     try {
-      const filename = `Fee_Receipt_${student.firstName}_${student.lastName}_${reprintPayment.receiptNo}.pdf`;
+      const nameSlug = [student.firstName, student.lastName].filter(Boolean).join('_');
+      const filename = `Fee_Receipt_${nameSlug}_${reprintPayment.receiptNo}.pdf`;
       await downloadPDF(invoicePrintRef.current, filename, { useA4: true });
       toast.success('Fee receipt PDF downloaded', { id: toastId });
     } catch (err) {
@@ -79,7 +76,8 @@ const StudentProfilePage = () => {
     setExporting(true);
     const toastId = toast.loading('Compiling admission form PDF...');
     try {
-      const filename = `Admission_Form_${student.firstName}_${student.lastName}_${student.serialNo}.pdf`;
+      const nameSlug = [student.firstName, student.lastName].filter(Boolean).join('_');
+      const filename = `Admission_Form_${nameSlug}_${student.serialNo}.pdf`;
       await downloadPDF(detailsPrintRef.current, filename, { useA4: true });
       toast.success('Admission Form PDF downloaded', { id: toastId });
     } catch (err) {
@@ -157,26 +155,6 @@ const StudentProfilePage = () => {
       setSearchParams({});
     } catch (err) {
       const errMsg = err.response?.data?.message || 'Failed to update student profile';
-      toast.error(errMsg, { id: toastId });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleCollectFeeSubmit = async (feePayload) => {
-    setSubmitting(true);
-    const toastId = toast.loading('Recording payment receipt transaction...');
-    try {
-      const savedReceipt = await feeService.collectFee(feePayload);
-      setPayments([savedReceipt, ...payments]);
-      toast.success(`Fee collected! Receipt: ${savedReceipt.receiptNo}`, { id: toastId });
-      
-      setCollectFeeOpen(false);
-      // Directly trigger reprint modal for newly collected receipt
-      setReprintPayment(savedReceipt);
-      setReprintOpen(true);
-    } catch (err) {
-      const errMsg = err.response?.data?.message || 'Failed to record fee receipt';
       toast.error(errMsg, { id: toastId });
     } finally {
       setSubmitting(false);
@@ -289,33 +267,7 @@ const StudentProfilePage = () => {
 
       {/* --- POPUP MODALS INDEX --- */}
 
-      {/* Update Dues Modal */}
-      {student && (
-        <UpdateDuesModal
-          student={student}
-          isOpen={updateDuesOpen}
-          onClose={() => setUpdateDuesOpen(false)}
-          onSuccess={(updatedStudent) => {
-            setStudent(updatedStudent);
-          }}
-        />
-      )}
-
-      {/* 1. Collect Fee Form Modal */}
-      <Modal 
-        isOpen={collectFeeOpen} 
-        onClose={() => setCollectFeeOpen(false)} 
-        title="Collect Tuition & Transport Fees" 
-        size="lg"
-      >
-        <FeeCollectionForm 
-          student={student} 
-          onSubmit={handleCollectFeeSubmit} 
-          isSubmitting={submitting} 
-        />
-      </Modal>
-
-      {/* 2. Issue TC modal */}
+      {/* Issue TC modal */}
       <Modal
         isOpen={issueTCOpen}
         onClose={() => setIssueTCOpen(false)}

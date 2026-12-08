@@ -1,8 +1,15 @@
 const Student = require('../models/Student');
 const Counter = require('../models/Counter');
+const { invalidateDashboardCache } = require('../controllers/feeController');
 
 const PROMOTION_LOCK_ID = 'promotion_scheduler_lock';
 const PROMOTION_LOCK_LEASE_MS = 2 * 60 * 1000;
+
+const parseSessionStartYear = (academicYear) => {
+  if (typeof academicYear !== 'string') return 0;
+  const match = academicYear.trim().match(/^(\d{4})-\d{4}$/);
+  return match ? parseInt(match[1], 10) : 0;
+};
 
 const acquirePromotionLock = async () => {
   const now = Date.now();
@@ -54,11 +61,17 @@ const runPromotionIfApplicable = async () => {
     }
     const targetAcademicYear = `${targetStartYear}-${targetStartYear + 1}`;
 
-    // Query active, non-removed students whose academicYear is NOT the target academic year
-    const studentsToPromote = await Student.find({
+    // Query active, non-removed students whose academicYear is strictly older than targetAcademicYear
+    // (leave current-session students and future-session pre-admissions untouched)
+    const candidateStudents = await Student.find({
       isActive: true,
       isRemoved: false,
       academicYear: { $ne: targetAcademicYear }
+    });
+
+    const studentsToPromote = candidateStudents.filter((student) => {
+      const stStartYear = parseSessionStartYear(student.academicYear);
+      return stStartYear > 0 && stStartYear < targetStartYear;
     });
 
     if (studentsToPromote.length === 0) {
@@ -107,6 +120,8 @@ const runPromotionIfApplicable = async () => {
       }
       await student.save();
     }
+
+    invalidateDashboardCache();
 
     console.log(`[Promotion Scheduler] Successfully processed promotions. Promoted: ${promotedCount}, Failed/Detained (Reattempts): ${failedCount}, Graduated: ${graduatedCount}`);
   } catch (err) {

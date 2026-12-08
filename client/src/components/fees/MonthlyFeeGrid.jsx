@@ -270,6 +270,11 @@ const MonthlyFeeGrid = ({ studentId, academicYear }) => {
       return;
     }
 
+    if (totalPaymentSum + compAmount > effectiveBalance + 0.01) {
+      toast.error(`Total payment and waiver (₹${totalPaymentSum + compAmount}) cannot exceed remaining dues (₹${effectiveBalance})`);
+      return;
+    }
+
     setSubmitting(true);
     const toastId = toast.loading(`Processing ${totalPaymentSum > 0 ? `₹${totalPaymentSum}` : 'settlement'} for ${selectedMonthItem.month}...`);
 

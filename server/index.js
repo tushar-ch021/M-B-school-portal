@@ -206,6 +206,11 @@ app.use('/api/fees', require('./routes/feeRoutes'));
 app.use('/api/attendance', require('./routes/attendanceRoutes'));
 app.use('/api/certificates', require('./routes/certificateRoutes'));
 
+// Return JSON 404 for unknown API routes before falling through to the SPA handler
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ message: 'API route not found' });
+});
+
 // Root health-check endpoint for uptime monitoring (e.g. cron-job.org / Render)
 app.get('/health', (req, res) => {
   res.status(200).send('OK');

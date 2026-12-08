@@ -1,21 +1,29 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Search } from 'lucide-react';
 
 const SearchBar = ({ value, onChange, placeholder = 'Search by name or serial number...', debounceMs = 300 }) => {
   const [localValue, setLocalValue] = useState(value || '');
+  const onChangeRef = useRef(onChange);
+  const externalValueRef = useRef(value || '');
 
   useEffect(() => {
-    setLocalValue(value || '');
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    const normalized = value || '';
+    externalValueRef.current = normalized;
+    setLocalValue((prev) => (prev === normalized ? prev : normalized));
   }, [value]);
 
   useEffect(() => {
     const handler = setTimeout(() => {
-      if (localValue !== value) {
-        onChange(localValue);
+      if (localValue !== externalValueRef.current) {
+        onChangeRef.current?.(localValue);
       }
     }, debounceMs);
     return () => clearTimeout(handler);
-  }, [localValue, onChange, value, debounceMs]);
+  }, [localValue, debounceMs]);
 
   return (
     <div className="relative w-full max-w-md">

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, DollarSign, Save, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import feeService from '../../services/feeService';
-import { SESSION_START_YEARS } from '../../utils/themeConstants';
+import { SESSION_START_YEARS, getAcademicMonthYear } from '../../utils/themeConstants';
 import toast from 'react-hot-toast';
 
 const MONTHS = [
@@ -65,7 +65,8 @@ const MonthlyFeeConfig = ({ selectedClass, onClassChange, selectedMonth, onMonth
     }
 
     setSaving(true);
-    const toastId = toast.loading(`Saving Class ${selectedClass} fee for ${selectedMonth} ${selectedYear}...`);
+    const calendarYear = getAcademicMonthYear(selectedYear, selectedMonth);
+    const toastId = toast.loading(`Saving Class ${selectedClass} fee for ${selectedMonth} ${calendarYear}...`);
 
     try {
       const res = await feeService.setMonthlyFeeConfig({

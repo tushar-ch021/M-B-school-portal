@@ -91,8 +91,9 @@ const waitForBackgroundImages = async (element) => {
  */
 export const downloadPDF = async (element, filename = 'document.pdf', options = {}) => {
   if (!element) {
-    console.error('PDF Generation Error: Target element is empty.');
-    return;
+    const missingErr = new Error('Target element is not ready for PDF export.');
+    console.error('PDF Generation Error:', missingErr.message);
+    throw missingErr;
   }
 
   const { useA4 = true, captureWidth } = options;
@@ -218,5 +219,6 @@ export const downloadPDF = async (element, filename = 'document.pdf', options = 
     pdf.save(filename);
   } catch (error) {
     console.error('Failed to generate PDF:', error);
+    throw error;
   }
 };

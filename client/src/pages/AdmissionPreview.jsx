@@ -38,7 +38,8 @@ const AdmissionPreview = () => {
     if (!student) return;
     const toastId = toast.loading('Compiling admission details PDF...');
     try {
-      const filename = `Admission_Details_${student.firstName}_${student.lastName}_${student.serialNo}.pdf`;
+      const nameSlug = [student.firstName, student.lastName].filter(Boolean).join('_');
+      const filename = `Admission_Details_${nameSlug}_${student.serialNo}.pdf`;
       await downloadPDF(printRef.current, filename, { useA4: true });
       toast.success('Admission PDF document downloaded successfully', { id: toastId });
     } catch (err) {
@@ -48,6 +49,10 @@ const AdmissionPreview = () => {
 
   if (loading) {
     return <LoadingSpinner size="lg" />;
+  }
+
+  if (!student) {
+    return null;
   }
 
   return (

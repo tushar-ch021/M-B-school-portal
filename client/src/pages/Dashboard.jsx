@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import feeService from '../services/feeService';
 import authService from '../services/authService';
@@ -38,17 +38,20 @@ const Dashboard = () => {
   const [dashboardSection, setDashboardSection] = useState('');
   const navigate = useNavigate();
   const { admin, updateSignature } = useAuth();
+  const loadedFilterKeyRef = useRef(stats ? '__' : null);
 
   useEffect(() => {
     let cancelled = false;
+    const filterKey = `${dashboardClass}__${dashboardSection}`;
+
     const fetchStats = async () => {
-      // If we don't have stats yet or a class/section filter is applied, show loading
-      if (!stats || dashboardClass || dashboardSection) {
+      if (loadedFilterKeyRef.current !== filterKey || !stats) {
         setLoading(true);
       }
       try {
         const data = await feeService.getDashboardStats(dashboardClass, dashboardSection);
         if (!cancelled) {
+          loadedFilterKeyRef.current = filterKey;
           setStats(data);
           if (!dashboardClass && !dashboardSection) {
             try {
@@ -59,7 +62,12 @@ const Dashboard = () => {
           }
         }
       } catch (err) {
-        if (!cancelled && !stats) toast.error('Failed to load dashboard metrics');
+        if (!cancelled && (loadedFilterKeyRef.current !== filterKey || !stats)) {
+          if (loadedFilterKeyRef.current !== filterKey) {
+            setStats(null);
+          }
+          toast.error('Failed to load dashboard metrics');
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

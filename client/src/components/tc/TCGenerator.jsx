@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import TCTemplate from './TCTemplate';
 import { downloadPDF } from '../../utils/generatePDF';
 import { printElement } from '../../utils/printElement';
+import { getLocalDateString } from '../../utils/themeConstants';
 import studentService from '../../services/studentService';
 import { Printer, Download, FileCheck, ArrowRight, ShieldAlert } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -15,7 +16,7 @@ const TCGenerator = ({ student, onSuccess }) => {
   const [lastClass, setLastClass] = useState(student?.class || '10th');
   const [conduct, setConduct] = useState('Good');
   const [duesCleared, setDuesCleared] = useState(true);
-  const [tcIssueDate, setTcIssueDate] = useState(new Date().toISOString().split('T')[0]);
+  const [tcIssueDate, setTcIssueDate] = useState(() => getLocalDateString());
   const [apaarId, setApaarId] = useState(student?.apaarId || '');
   const [aadharNo, setAadharNo] = useState(student?.aadharNo || '');
   const [panNumber, setPanNumber] = useState(student?.panNumber || '');
@@ -32,7 +33,8 @@ const TCGenerator = ({ student, onSuccess }) => {
     if (!issuedStudentData) return;
     const toastId = toast.loading('Compiling transfer certificate PDF...');
     try {
-      const filename = `TC_${issuedStudentData.firstName}_${issuedStudentData.lastName}_${issuedStudentData.tcNumber}.pdf`;
+      const nameSlug = [issuedStudentData.firstName, issuedStudentData.lastName].filter(Boolean).join('_');
+      const filename = `TC_${nameSlug}_${issuedStudentData.tcNumber}.pdf`;
       await downloadPDF(printRef.current, filename, { useA4: true });
       toast.success('TC PDF document downloaded', { id: toastId });
     } catch (err) {

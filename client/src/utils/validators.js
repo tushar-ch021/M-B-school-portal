@@ -8,7 +8,7 @@ const apaarRegex = /^\d{12}$/;
 export const admissionSchema = z.object({
   serialNo: z.string().min(1, 'Serial number is required').trim(),
   firstName: z.string().min(2, 'First name must be at least 2 characters').trim(),
-  lastName: z.string().min(1, 'Last name is required').trim(),
+  lastName: z.string().trim().optional().default(''),
   dob: z.string().min(1, 'Date of birth is required'),
   gender: z.enum(['Male', 'Female', 'Other'], { error: 'Please select a gender' }),
   bloodGroup: z.string().optional(),
@@ -35,11 +35,16 @@ export const admissionSchema = z.object({
   guardianName: z.string().optional(),
 
   address: z.object({
-    current: z.string().min(5, 'Current address must be at least 5 characters').trim(),
-    city: z.string().min(2, 'City is required').trim(),
-    state: z.string().min(2, 'State is required').trim(),
-    pincode: z.string().regex(pincodeRegex, 'Enter a valid 6-digit PIN code')
-  }),
+    current: z.string().trim().optional().or(z.literal('')),
+    city: z.string().trim().optional().or(z.literal('')),
+    state: z.string().trim().optional().or(z.literal('')),
+    pincode: z.string()
+      .trim()
+      .optional()
+      .refine((val) => !val || pincodeRegex.test(val), {
+        message: 'Enter a valid 6-digit PIN code'
+      })
+  }).optional().default({ current: '', city: '', state: '', pincode: '' }),
 
   contactNo: z.string()
     .optional()

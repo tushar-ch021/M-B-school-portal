@@ -21,7 +21,8 @@ const IDCardGenerator = ({ student }) => {
     setExporting(true);
     const toastId = toast.loading('Generating high-resolution ID card PDF...');
     try {
-      const filename = `ID_Card_${student.firstName}_${student.lastName}_${student.serialNo}.pdf`;
+      const nameSlug = [student.firstName, student.lastName].filter(Boolean).join('_');
+      const filename = `ID_Card_${nameSlug}_${student.serialNo}.pdf`;
       await downloadPDF(componentRef.current, filename, { useA4: false });
       toast.success('ID Card PDF downloaded successfully', { id: toastId });
     } catch (err) {
